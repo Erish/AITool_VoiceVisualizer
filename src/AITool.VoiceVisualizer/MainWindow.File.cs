@@ -15,6 +15,7 @@ public sealed partial class MainWindow
     private MonoSampleProvider? _playbackProvider;
     private bool _updatingSlider;
     private int _fileAnalysisVersion;
+    private CancellationTokenSource? _youtubeDownloadCts;
 
     private async Task PickAndLoadFileAsync()
     {
@@ -262,6 +263,66 @@ public sealed partial class MainWindow
         catch (Exception ex)
         {
             SetStatus($"CSVの保存に失敗しました: {ex.Message}", isError: true);
+        }
+    }
+
+    /// <summary>
+    /// Downloads the audio of the YouTube URL in the text box and loads it
+    /// like a local file. Clicking the button again cancels the download.
+    /// </summary>
+    private async Task LoadYouTubeAsync()
+    {
+        if (_youtubeDownloadCts is not null)
+        {
+            _youtubeDownloadCts.Cancel();
+            return;
+        }
+
+        string url = _youtubeUrlBox.Text.Trim();
+        if (url.Length == 0)
+        {
+            SetStatus("YouTubeのURLを入力してください。", isError: true);
+            _youtubeUrlBox.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+            return;
+        }
+
+        _youtubeDownloadCts = new CancellationTokenSource();
+        _youtubeButton.Content = "キャンセル";
+        _openFileButton.IsEnabled = false;
+        SetStatus("YouTubeから音声をダウンロード中です…");
+        Log($"YouTube URLを読み込みます: {url}");
+        var progress = new Progress<double>(value =>
+            SetStatus($"YouTubeから音声をダウンロード中です… {value:P0}"));
+
+        try
+        {
+            YouTubeDownloadResult result = await YouTubeDownloader.DownloadAudioAsync(
+                url, progress, _youtubeDownloadCts.Token);
+            Log($"YouTubeから取得しました: 「{result.Title}」/ {result.Author}" +
+                (result.Duration is TimeSpan duration
+                    ? $"（{VoicePanel.FormatTime(duration.TotalSeconds)}）"
+                    : "") +
+                (result.FromCache ? "（キャッシュ使用）" : ""));
+            await LoadFileAsync(result.FilePath);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("YouTubeからのダウンロードをキャンセルしました。");
+            Log("YouTubeからのダウンロードをキャンセルしました。");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"YouTubeからの読み込みに失敗しました: {ex.Message}" +
+                      "（年齢制限・非公開・地域制限の動画は取得できない場合があります）",
+                isError: true);
+            Log($"YouTubeからの読み込みに失敗しました: {ex.Message}");
+        }
+        finally
+        {
+            _youtubeDownloadCts.Dispose();
+            _youtubeDownloadCts = null;
+            _youtubeButton.Content = "URLから読み込む";
+            _openFileButton.IsEnabled = true;
         }
     }
 }

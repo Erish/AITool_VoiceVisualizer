@@ -8,7 +8,7 @@
     <AssemblyName>AITool.VoiceVisualizer</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.2.1</Version>
+    <Version>0.3.0</Version>
     <Company>AITool</Company>
     <Product>AITool VoiceVisualizer</Product>
     <Description>Real-time pitch and formant visualizer for Windows (WinUI 3), with a loaded-file comparison panel.</Description>
@@ -34,6 +34,8 @@
          decoding for compressed audio files. -->
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <!-- YouTube audio download for URL input. -->
+    <PackageReference Include="YoutubeExplode" Version="6.6.4" />
     <ProjectReference Include="..\AITool.VoiceVisualizer.Core\AITool.VoiceVisualizer.Core.csproj" />
   </ItemGroup>
 

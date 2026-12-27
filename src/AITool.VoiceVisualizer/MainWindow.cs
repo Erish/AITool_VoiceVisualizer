@@ -29,6 +29,8 @@ public sealed partial class MainWindow : Window
     private Slider _positionSlider = null!;
     private TextBlock _positionText = null!;
     private Button _csvButton = null!;
+    private TextBox _youtubeUrlBox = null!;
+    private Button _youtubeButton = null!;
 
     private TextBox _logTextBox = null!;
     private CheckBox _autoAdviceCheck = null!;
@@ -111,7 +113,7 @@ public sealed partial class MainWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.2.1）",
+            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.3.0）",
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.Gray),
         });
@@ -335,6 +337,26 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(_csvButton, 4);
         row.Children.Add(_csvButton);
         stack.Children.Add(row);
+
+        var urlRow = new Grid { ColumnSpacing = 6 };
+        urlRow.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _youtubeUrlBox = new TextBox
+        {
+            PlaceholderText = "YouTubeのURLを貼り付け（https://www.youtube.com/watch?v=...）",
+        };
+        _youtubeUrlBox.KeyDown += async (_, e) =>
+        {
+            if (e.Key == Windows.System.VirtualKey.Enter)
+                await LoadYouTubeAsync();
+        };
+        urlRow.Children.Add(_youtubeUrlBox);
+        _youtubeButton = new Button { Content = "URLから読み込む" };
+        _youtubeButton.Click += async (_, _) => await LoadYouTubeAsync();
+        Grid.SetColumn(_youtubeButton, 1);
+        urlRow.Children.Add(_youtubeButton);
+        stack.Children.Add(urlRow);
 
         var positionRow = new Grid { ColumnSpacing = 8 };
         positionRow.ColumnDefinitions.Add(new ColumnDefinition

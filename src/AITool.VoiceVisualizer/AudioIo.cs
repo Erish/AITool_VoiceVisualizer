@@ -139,7 +139,7 @@ public static class AudioFileLoader
 {
     public static readonly string[] SupportedExtensions =
         { ".wav", ".mp3", ".m4a", ".aac", ".wma", ".flac", ".aiff", ".aif", ".ogg",
-          ".mp4", ".m4v" };
+          ".mp4", ".m4v", ".webm" };
 
     public static AudioBuffer Load(string path)
     {
