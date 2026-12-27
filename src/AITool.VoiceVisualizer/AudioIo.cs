@@ -133,11 +133,13 @@ public sealed class LiveCapture : IDisposable
     public void Dispose() => Stop();
 }
 
-/// <summary>Decodes an audio file to mono float samples.</summary>
+/// <summary>Decodes an audio file (or the audio track of an MP4/M4V
+/// video file) to mono float samples.</summary>
 public static class AudioFileLoader
 {
     public static readonly string[] SupportedExtensions =
-        { ".wav", ".mp3", ".m4a", ".aac", ".wma", ".flac", ".aiff", ".aif", ".ogg" };
+        { ".wav", ".mp3", ".m4a", ".aac", ".wma", ".flac", ".aiff", ".aif", ".ogg",
+          ".mp4", ".m4v" };
 
     public static AudioBuffer Load(string path)
     {

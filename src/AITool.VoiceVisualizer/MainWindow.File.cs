@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         string extension = Path.GetExtension(path).ToLowerInvariant();
         if (!AudioFileLoader.SupportedExtensions.Contains(extension))
         {
-            SetStatus($"未対応のファイル形式です: {extension}（WAV / MP3 / M4A / FLAC などに対応）",
+            SetStatus($"未対応のファイル形式です: {extension}（WAV / MP3 / M4A / MP4動画 / FLAC などに対応）",
                 isError: true);
             return;
         }

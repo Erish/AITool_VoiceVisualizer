@@ -86,7 +86,7 @@ public sealed partial class MainWindow : Window
         root.DragOver += (_, e) =>
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "音声ファイルを開く";
+            e.DragUIOverride.Caption = "音声・動画ファイルを開く";
         };
         root.Drop += async (_, e) =>
         {
@@ -111,7 +111,7 @@ public sealed partial class MainWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.2.0）",
+            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.2.1）",
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.Gray),
         });
@@ -308,7 +308,7 @@ public sealed partial class MainWindow : Window
 
         _fileNameText = new TextBlock
         {
-            Text = "未選択（WAV / MP3 / M4A / FLAC など）",
+            Text = "未選択（WAV / MP3 / M4A / MP4動画 / FLAC など）",
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.Gray),
             VerticalAlignment = VerticalAlignment.Center,
