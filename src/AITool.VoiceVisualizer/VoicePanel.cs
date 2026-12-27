@@ -1,0 +1,445 @@
+using AITool.VoiceVisualizer.Core;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
+using Windows.UI;
+
+namespace AITool.VoiceVisualizer;
+
+/// <summary>
+/// One comparison panel: waveform strip on top, pitch + formant tracks on a
+/// shared log-frequency axis below, numeric readouts in the header area.
+/// The live input and the loaded file each get one of these, side by side.
+/// </summary>
+public sealed class VoicePanel : Grid
+{
+    private static readonly Color PitchColor = Color.FromArgb(255, 34, 211, 238);
+    private static readonly Color[] FormantColors =
+    {
+        Color.FromArgb(255, 248, 113, 113), // F1 red
+        Color.FromArgb(255, 251, 146, 60),  // F2 orange
+        Color.FromArgb(255, 250, 204, 21),  // F3 yellow
+        Color.FromArgb(255, 163, 230, 53),  // F4 lime
+        Color.FromArgb(255, 232, 121, 249), // F5 magenta
+        Color.FromArgb(255, 148, 163, 184), // F6 slate
+    };
+    private static readonly Color WaveColor = Color.FromArgb(255, 100, 116, 139);
+    private static readonly Color GridColor = Color.FromArgb(70, 148, 163, 184);
+    private static readonly Color LabelColor = Color.FromArgb(255, 148, 163, 184);
+    private static readonly Color CursorColor = Color.FromArgb(220, 255, 255, 255);
+
+    private readonly TextBlock _subtitle;
+    private readonly TextBlock _pitchText;
+    private readonly TextBlock _formantText;
+    private readonly TextBlock _levelText;
+    private readonly Canvas _waveCanvas = new();
+    private readonly Canvas _graphCanvas = new();
+    private readonly TextBlock _emptyText;
+
+    private IReadOnlyList<AnalysisFrame> _frames = Array.Empty<AnalysisFrame>();
+    private double _windowStart;
+    private double _windowEnd = 10;
+    private double? _cursorSeconds;
+
+    public bool ShowPitch { get; set; } = true;
+    public bool ShowFormants { get; set; } = true;
+    public double MaxFrequencyHz { get; set; } = 6000;
+    /// <summary>Live panels label the time axis as "-10s ... now".</summary>
+    public bool RelativeTimeAxis { get; set; }
+
+    public VoicePanel(string title, string emptyMessage)
+    {
+        Background = new SolidColorBrush(Color.FromArgb(255, 15, 23, 42));
+        CornerRadius = new CornerRadius(8);
+        Padding = new Thickness(10, 8, 10, 8);
+        RowSpacing = 4;
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        RowDefinitions.Add(new RowDefinition { Height = new GridLength(64) });
+        RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        var titleText = new TextBlock
+        {
+            Text = title,
+            FontSize = 16,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = new SolidColorBrush(Colors.White),
+        };
+        _subtitle = new TextBlock
+        {
+            Text = "",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(LabelColor),
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Grid.SetColumn(_subtitle, 1);
+        header.Children.Add(titleText);
+        header.Children.Add(_subtitle);
+        Children.Add(header);
+
+        var readouts = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 18,
+        };
+        _pitchText = Readout("ピッチ: -", PitchColor, 15);
+        _formantText = Readout("F1: -  F2: -  F3: -  F4: -", Colors.White, 13);
+        _levelText = Readout("", LabelColor, 12);
+        readouts.Children.Add(_pitchText);
+        readouts.Children.Add(_formantText);
+        readouts.Children.Add(_levelText);
+        Grid.SetRow(readouts, 1);
+        Children.Add(readouts);
+
+        var waveBorder = GraphBorder(_waveCanvas);
+        Grid.SetRow(waveBorder, 2);
+        Children.Add(waveBorder);
+
+        var graphBorder = GraphBorder(_graphCanvas);
+        Grid.SetRow(graphBorder, 3);
+        Children.Add(graphBorder);
+
+        _emptyText = new TextBlock
+        {
+            Text = emptyMessage,
+            FontSize = 13,
+            Foreground = new SolidColorBrush(LabelColor),
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+        };
+        Grid.SetRow(_emptyText, 3);
+        Children.Add(_emptyText);
+
+        var legend = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 14,
+        };
+        legend.Children.Add(Readout("― ピッチ", PitchColor, 12));
+        for (int i = 0; i < 4; i++)
+            legend.Children.Add(Readout($"― F{i + 1}", FormantColors[i], 12));
+        legend.Children.Add(Readout("縦軸: 周波数 Hz（対数）", LabelColor, 12));
+        Grid.SetRow(legend, 4);
+        Children.Add(legend);
+
+        _waveCanvas.SizeChanged += (_, _) => Redraw();
+        _graphCanvas.SizeChanged += (_, _) => Redraw();
+    }
+
+    private static TextBlock Readout(string text, Color color, double fontSize) => new()
+    {
+        Text = text,
+        FontSize = fontSize,
+        Foreground = new SolidColorBrush(color),
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+
+    private static Border GraphBorder(Canvas canvas) => new()
+    {
+        Background = new SolidColorBrush(Color.FromArgb(255, 2, 6, 23)),
+        BorderBrush = new SolidColorBrush(Color.FromArgb(255, 51, 65, 85)),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(4),
+        Child = canvas,
+    };
+
+    public void SetSubtitle(string text) => _subtitle.Text = text;
+
+    /// <summary>Points the panel at a frame track and time window, then redraws.</summary>
+    public void SetData(
+        IReadOnlyList<AnalysisFrame> frames, double windowStart, double windowEnd,
+        double? cursorSeconds = null)
+    {
+        _frames = frames;
+        _windowStart = windowStart;
+        _windowEnd = Math.Max(windowEnd, windowStart + 0.1);
+        _cursorSeconds = cursorSeconds;
+        _emptyText.Visibility = frames.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Redraw();
+    }
+
+    /// <summary>Updates the numeric readouts from one frame (null clears them).</summary>
+    public void SetCurrentFrame(AnalysisFrame? frame)
+    {
+        if (frame is null)
+        {
+            _pitchText.Text = "ピッチ: -";
+            _formantText.Text = "F1: -  F2: -  F3: -  F4: -";
+            _levelText.Text = "";
+            return;
+        }
+
+        _pitchText.Text = frame.PitchHz is double pitch
+            ? $"ピッチ: {pitch:F1} Hz ({NoteName.FromFrequency(pitch)})"
+            : "ピッチ: -（無声）";
+        var parts = new string[4];
+        for (int i = 0; i < 4; i++)
+        {
+            parts[i] = i < frame.Formants.Count
+                ? $"F{i + 1}: {frame.Formants[i].FrequencyHz:F0}"
+                : $"F{i + 1}: -";
+        }
+        _formantText.Text = string.Join("  ", parts) + " Hz";
+        _levelText.Text = $"レベル {frame.RmsDb:F0} dB";
+    }
+
+    private double X(double time, double width) =>
+        (time - _windowStart) / (_windowEnd - _windowStart) * width;
+
+    private double Y(double frequency, double height)
+    {
+        const double minFrequency = 50;
+        double maxFrequency = Math.Max(MaxFrequencyHz, 1000);
+        double ratio = Math.Log(Math.Clamp(frequency, minFrequency, maxFrequency) / minFrequency)
+                       / Math.Log(maxFrequency / minFrequency);
+        return height - ratio * height;
+    }
+
+    public void Redraw()
+    {
+        DrawWaveform();
+        DrawGraph();
+    }
+
+    private void DrawWaveform()
+    {
+        _waveCanvas.Children.Clear();
+        double width = _waveCanvas.ActualWidth;
+        double height = _waveCanvas.ActualHeight;
+        if (width < 10 || height < 10) return;
+        _waveCanvas.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, height) };
+
+        double middle = height / 2;
+        _waveCanvas.Children.Add(new Line
+        {
+            X1 = 0, X2 = width, Y1 = middle, Y2 = middle,
+            Stroke = new SolidColorBrush(GridColor),
+            StrokeThickness = 1,
+        });
+
+        int columns = Math.Max(1, (int)width);
+        var mins = new float[columns];
+        var maxs = new float[columns];
+        var filled = new bool[columns];
+        foreach (AnalysisFrame frame in _frames)
+        {
+            if (frame.TimeSeconds < _windowStart || frame.TimeSeconds > _windowEnd) continue;
+            int column = Math.Clamp((int)X(frame.TimeSeconds, width), 0, columns - 1);
+            if (!filled[column])
+            {
+                mins[column] = frame.MinSample;
+                maxs[column] = frame.MaxSample;
+                filled[column] = true;
+            }
+            else
+            {
+                mins[column] = Math.Min(mins[column], frame.MinSample);
+                maxs[column] = Math.Max(maxs[column], frame.MaxSample);
+            }
+        }
+
+        var points = new PointCollection();
+        for (int column = 0; column < columns; column++)
+        {
+            if (!filled[column]) continue;
+            double scale = height / 2 * 0.95;
+            points.Add(new Point(column, middle - Math.Clamp(maxs[column], -1, 1) * scale));
+            points.Add(new Point(column, middle - Math.Clamp(mins[column], -1, 1) * scale));
+        }
+        if (points.Count >= 2)
+        {
+            _waveCanvas.Children.Add(new Polyline
+            {
+                Points = points,
+                Stroke = new SolidColorBrush(WaveColor),
+                StrokeThickness = 1,
+            });
+        }
+
+        AddCursor(_waveCanvas, width, height);
+    }
+
+    private void DrawGraph()
+    {
+        _graphCanvas.Children.Clear();
+        double width = _graphCanvas.ActualWidth;
+        double height = _graphCanvas.ActualHeight;
+        if (width < 10 || height < 10) return;
+        _graphCanvas.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, height) };
+
+        // Frequency grid (log scale).
+        foreach (double frequency in new[] { 50.0, 100, 200, 300, 500, 1000, 2000, 3000, 5000 })
+        {
+            if (frequency > MaxFrequencyHz) continue;
+            double y = Y(frequency, height);
+            _graphCanvas.Children.Add(new Line
+            {
+                X1 = 0, X2 = width, Y1 = y, Y2 = y,
+                Stroke = new SolidColorBrush(GridColor),
+                StrokeThickness = 1,
+            });
+            var label = new TextBlock
+            {
+                Text = frequency >= 1000 ? $"{frequency / 1000:0.#}k" : $"{frequency:0}",
+                FontSize = 10,
+                Foreground = new SolidColorBrush(LabelColor),
+            };
+            Canvas.SetLeft(label, 4);
+            Canvas.SetTop(label, Math.Max(0, y - 13));
+            _graphCanvas.Children.Add(label);
+        }
+
+        // Time grid.
+        double duration = _windowEnd - _windowStart;
+        double step = duration <= 15 ? 1 : duration <= 60 ? 5 : duration <= 300 ? 30 : 60;
+        double firstTick = Math.Ceiling(_windowStart / step) * step;
+        for (double tick = firstTick; tick <= _windowEnd; tick += step)
+        {
+            double x = X(tick, width);
+            _graphCanvas.Children.Add(new Line
+            {
+                X1 = x, X2 = x, Y1 = 0, Y2 = height,
+                Stroke = new SolidColorBrush(GridColor),
+                StrokeThickness = 1,
+            });
+            string text = RelativeTimeAxis
+                ? (tick >= _windowEnd - step / 2 ? "現在" : $"-{_windowEnd - tick:0}s")
+                : FormatTime(tick);
+            var label = new TextBlock
+            {
+                Text = text,
+                FontSize = 10,
+                Foreground = new SolidColorBrush(LabelColor),
+            };
+            Canvas.SetLeft(label, Math.Min(x + 3, width - 36));
+            Canvas.SetTop(label, height - 15);
+            _graphCanvas.Children.Add(label);
+        }
+
+        double gapLimit = Math.Max(0.08, duration / 150);
+        if (ShowFormants)
+        {
+            for (int formantIndex = 0; formantIndex < 6; formantIndex++)
+            {
+                int index = formantIndex;
+                AddSeries(
+                    frame => index < frame.Formants.Count
+                        ? frame.Formants[index].FrequencyHz
+                        : null,
+                    FormantColors[index], 2, width, height, gapLimit,
+                    maxJumpRatio: 1.5);
+            }
+        }
+        if (ShowPitch)
+        {
+            AddSeries(frame => frame.PitchHz, PitchColor, 2.5, width, height, gapLimit,
+                maxJumpRatio: 1.6);
+        }
+
+        AddCursor(_graphCanvas, width, height);
+    }
+
+    private void AddCursor(Canvas canvas, double width, double height)
+    {
+        if (_cursorSeconds is not double cursor) return;
+        if (cursor < _windowStart || cursor > _windowEnd) return;
+        double x = X(cursor, width);
+        canvas.Children.Add(new Line
+        {
+            X1 = x, X2 = x, Y1 = 0, Y2 = height,
+            Stroke = new SolidColorBrush(CursorColor),
+            StrokeThickness = 1.5,
+        });
+    }
+
+    private void AddSeries(
+        Func<AnalysisFrame, double?> value, Color color, double thickness,
+        double width, double height, double gapLimit, double maxJumpRatio)
+    {
+        int inWindow = 0;
+        foreach (AnalysisFrame frame in _frames)
+        {
+            if (frame.TimeSeconds >= _windowStart && frame.TimeSeconds <= _windowEnd)
+                inWindow++;
+        }
+        int stride = Math.Max(1, inWindow / Math.Max(1, (int)(width * 1.5)));
+
+        PointCollection? segment = null;
+        double previousTime = double.NaN;
+        double previousValue = double.NaN;
+        int counter = 0;
+
+        void Flush()
+        {
+            if (segment is { Count: >= 2 })
+            {
+                _graphCanvas.Children.Add(new Polyline
+                {
+                    Points = segment,
+                    Stroke = new SolidColorBrush(color),
+                    StrokeThickness = thickness,
+                    StrokeLineJoin = PenLineJoin.Round,
+                });
+            }
+            else if (segment is { Count: 1 })
+            {
+                var dot = new Ellipse
+                {
+                    Width = thickness + 2,
+                    Height = thickness + 2,
+                    Fill = new SolidColorBrush(color),
+                };
+                Canvas.SetLeft(dot, segment[0].X - (thickness + 2) / 2);
+                Canvas.SetTop(dot, segment[0].Y - (thickness + 2) / 2);
+                _graphCanvas.Children.Add(dot);
+            }
+            segment = null;
+        }
+
+        foreach (AnalysisFrame frame in _frames)
+        {
+            if (frame.TimeSeconds < _windowStart || frame.TimeSeconds > _windowEnd) continue;
+            if (counter++ % stride != 0 && value(frame) is not null) continue;
+
+            double? current = value(frame);
+            bool breaks = current is null
+                          || double.IsNaN(previousTime)
+                          || frame.TimeSeconds - previousTime > gapLimit * stride
+                          || (!double.IsNaN(previousValue) && current is double v &&
+                              (v / previousValue > maxJumpRatio ||
+                               previousValue / v > maxJumpRatio));
+            if (breaks) Flush();
+
+            if (current is double frequency && frequency > 0)
+            {
+                segment ??= new PointCollection();
+                segment.Add(new Point(X(frame.TimeSeconds, width), Y(frequency, height)));
+                previousValue = frequency;
+            }
+            else
+            {
+                previousValue = double.NaN;
+            }
+            previousTime = frame.TimeSeconds;
+        }
+        Flush();
+    }
+
+    internal static string FormatTime(double seconds)
+    {
+        if (seconds < 0) seconds = 0;
+        int total = (int)Math.Round(seconds);
+        return $"{total / 60}:{total % 60:00}";
+    }
+}

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>AITool.VoiceVisualizer.Core</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Description>Platform-independent pitch (McLeod/NSDF) and formant (LPC) analysis core for AITool VoiceVisualizer.</Description>
+  </PropertyGroup>
+
+</Project>

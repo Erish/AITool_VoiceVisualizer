@@ -1,0 +1,264 @@
+using AITool.VoiceVisualizer.Core;
+using Microsoft.UI.Xaml.Controls;
+using NAudio.Wave;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+
+namespace AITool.VoiceVisualizer;
+
+public sealed partial class MainWindow
+{
+    private AudioBuffer? _fileBuffer;
+    private List<AnalysisFrame> _fileFrames = new();
+    private string? _filePath;
+    private WaveOutEvent? _waveOut;
+    private MonoSampleProvider? _playbackProvider;
+    private bool _updatingSlider;
+    private int _fileAnalysisVersion;
+
+    private async Task PickAndLoadFileAsync()
+    {
+        var picker = new FileOpenPicker
+        {
+            ViewMode = PickerViewMode.List,
+            SuggestedStartLocation = PickerLocationId.MusicLibrary,
+        };
+        foreach (string extension in AudioFileLoader.SupportedExtensions)
+            picker.FileTypeFilter.Add(extension);
+        WinRT.Interop.InitializeWithWindow.Initialize(
+            picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+
+        StorageFile? file = await picker.PickSingleFileAsync();
+        if (file is not null)
+            await LoadFileAsync(file.Path);
+    }
+
+    private async Task LoadFileAsync(string path)
+    {
+        string extension = Path.GetExtension(path).ToLowerInvariant();
+        if (!AudioFileLoader.SupportedExtensions.Contains(extension))
+        {
+            SetStatus($"未対応のファイル形式です: {extension}（WAV / MP3 / M4A / FLAC などに対応）",
+                isError: true);
+            return;
+        }
+
+        int version = ++_fileAnalysisVersion;
+        StopPlayback();
+        _openFileButton.IsEnabled = false;
+        _playButton.IsEnabled = false;
+        _csvButton.IsEnabled = false;
+        _fileNameText.Text = Path.GetFileName(path);
+        SetStatus($"「{Path.GetFileName(path)}」を読み込んで解析中です…");
+        AnalysisOptions options = _options.Clone();
+
+        try
+        {
+            (AudioBuffer buffer, List<AnalysisFrame> frames) = await Task.Run(() =>
+            {
+                AudioBuffer decoded = AudioFileLoader.Load(path);
+                List<AnalysisFrame> analyzed = VoiceAnalyzer.AnalyzeBuffer(decoded, options);
+                return (decoded, analyzed);
+            });
+            if (version != _fileAnalysisVersion) return;
+
+            _fileBuffer = buffer;
+            _fileFrames = frames;
+            _filePath = path;
+            _playbackProvider = null;
+
+            _filePanel.SetSubtitle(
+                $"{Path.GetFileName(path)} / {buffer.SampleRate} Hz / {buffer.SourceChannels}ch");
+            _updatingSlider = true;
+            _positionSlider.Maximum = Math.Max(0.1, buffer.DurationSeconds);
+            _positionSlider.Value = 0;
+            _positionSlider.IsEnabled = true;
+            _updatingSlider = false;
+            _playButton.IsEnabled = true;
+            _playButton.Content = "再生";
+            _csvButton.IsEnabled = true;
+            UpdateFilePanel(0);
+
+            int voiced = frames.Count(f => f.PitchHz.HasValue);
+            string median = voiced > 0
+                ? $"、ピッチ中央値 {MedianPitch(frames):F0} Hz"
+                : "";
+            SetStatus($"解析完了: {Path.GetFileName(path)}（{VoicePanel.FormatTime(buffer.DurationSeconds)}、" +
+                      $"有声フレーム {voiced}/{frames.Count}{median}）。" +
+                      "再生するとカーソルが動き、ライブ入力と並べて比較できます。");
+        }
+        catch (Exception ex)
+        {
+            if (version == _fileAnalysisVersion)
+                SetStatus($"ファイルの読み込みに失敗しました: {ex.Message}", isError: true);
+        }
+        finally
+        {
+            if (version == _fileAnalysisVersion)
+                _openFileButton.IsEnabled = true;
+        }
+    }
+
+    private static double MedianPitch(List<AnalysisFrame> frames)
+    {
+        double[] pitches = frames
+            .Where(f => f.PitchHz.HasValue)
+            .Select(f => f.PitchHz!.Value)
+            .OrderBy(p => p)
+            .ToArray();
+        return pitches.Length == 0 ? 0 : pitches[pitches.Length / 2];
+    }
+
+    /// <summary>Re-runs the file analysis after pitch/formant settings change.</summary>
+    private void ReanalyzeFileIfLoaded()
+    {
+        if (_fileBuffer is null) return;
+        AudioBuffer buffer = _fileBuffer;
+        AnalysisOptions options = _options.Clone();
+        int version = ++_fileAnalysisVersion;
+        SetStatus("設定変更に合わせてファイルを再解析中です…");
+        _ = Task.Run(() => VoiceAnalyzer.AnalyzeBuffer(buffer, options))
+            .ContinueWith(task =>
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (version != _fileAnalysisVersion || task.IsFaulted) return;
+                    _fileFrames = task.Result;
+                    UpdateFilePanel(_playbackProvider?.PositionSeconds ?? 0);
+                    SetStatus("再解析が完了しました。");
+                });
+            }, TaskScheduler.Default);
+    }
+
+    private void UpdateFilePanel(double cursorSeconds)
+    {
+        if (_fileBuffer is null) return;
+        _filePanel.SetData(
+            _fileFrames, 0, Math.Max(0.1, _fileBuffer.DurationSeconds), cursorSeconds);
+        _filePanel.SetCurrentFrame(FrameAt(cursorSeconds));
+        _positionText.Text =
+            $"{VoicePanel.FormatTime(cursorSeconds)} / {VoicePanel.FormatTime(_fileBuffer.DurationSeconds)}";
+    }
+
+    private AnalysisFrame? FrameAt(double seconds)
+    {
+        if (_fileFrames.Count == 0) return null;
+        int low = 0, high = _fileFrames.Count - 1;
+        while (low < high)
+        {
+            int middle = (low + high) / 2;
+            if (_fileFrames[middle].TimeSeconds < seconds) low = middle + 1;
+            else high = middle;
+        }
+        return _fileFrames[low];
+    }
+
+    private MonoSampleProvider EnsurePlaybackProvider()
+    {
+        _playbackProvider ??= new MonoSampleProvider(_fileBuffer!);
+        return _playbackProvider;
+    }
+
+    private void TogglePlayback()
+    {
+        if (_fileBuffer is null) return;
+        try
+        {
+            if (_waveOut?.PlaybackState == PlaybackState.Playing)
+            {
+                _waveOut.Pause();
+                _playButton.Content = "再生";
+                return;
+            }
+
+            MonoSampleProvider provider = EnsurePlaybackProvider();
+            if (provider.AtEnd) provider.Seek(0);
+            if (_waveOut is null)
+            {
+                _waveOut = new WaveOutEvent();
+                _waveOut.Init(provider);
+                _waveOut.PlaybackStopped += OnPlaybackStopped;
+            }
+            _waveOut.Play();
+            _playButton.Content = "一時停止";
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"再生に失敗しました: {ex.Message}", isError: true);
+        }
+    }
+
+    private void OnPlaybackStopped(object? sender, StoppedEventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_playbackProvider is { AtEnd: true } && _loopCheck.IsChecked == true &&
+                _waveOut is not null)
+            {
+                _playbackProvider.Seek(0);
+                _waveOut.Play();
+                return;
+            }
+            _playButton.Content = "再生";
+            if (e.Exception is not null)
+                SetStatus($"再生が停止しました: {e.Exception.Message}", isError: true);
+        });
+    }
+
+    private void StopPlayback()
+    {
+        if (_waveOut is not null)
+        {
+            _waveOut.PlaybackStopped -= OnPlaybackStopped;
+            try { _waveOut.Stop(); } catch { }
+            _waveOut.Dispose();
+            _waveOut = null;
+        }
+        _playbackProvider = null;
+        if (_playButton is not null) _playButton.Content = "再生";
+    }
+
+    private void UpdatePlaybackUi()
+    {
+        if (_fileBuffer is null || _playbackProvider is null) return;
+        if (_waveOut?.PlaybackState != PlaybackState.Playing) return;
+        double position = _playbackProvider.PositionSeconds;
+        _updatingSlider = true;
+        _positionSlider.Value = Math.Min(position, _positionSlider.Maximum);
+        _updatingSlider = false;
+        UpdateFilePanel(position);
+    }
+
+    private void OnPositionSliderChanged(double value)
+    {
+        if (_updatingSlider || _fileBuffer is null) return;
+        EnsurePlaybackProvider().Seek(value);
+        UpdateFilePanel(value);
+    }
+
+    private async Task SaveCsvAsync()
+    {
+        if (_fileFrames.Count == 0) return;
+        var picker = new FileSavePicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary,
+            SuggestedFileName =
+                Path.GetFileNameWithoutExtension(_filePath ?? "voice") + "_pitch_formant",
+        };
+        picker.FileTypeChoices.Add("CSV", new List<string> { ".csv" });
+        WinRT.Interop.InitializeWithWindow.Initialize(
+            picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+
+        StorageFile? file = await picker.PickSaveFileAsync();
+        if (file is null) return;
+        try
+        {
+            await File.WriteAllTextAsync(file.Path, TrackCsv.ToCsv(_fileFrames));
+            SetStatus($"解析結果をCSVに保存しました: {file.Path}");
+        }
+        catch (Exception ex)
+        {
+            SetStatus($"CSVの保存に失敗しました: {ex.Message}", isError: true);
+        }
+    }
+}
