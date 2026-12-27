@@ -19,7 +19,7 @@ public sealed partial class MainWindow
 
     private Border BuildLogPanel()
     {
-        var stack = new StackPanel { Spacing = 6 };
+        var stack = new StackPanel { Spacing = 8 };
 
         var header = new Grid { ColumnSpacing = 8 };
         header.ColumnDefinitions.Add(new ColumnDefinition
@@ -28,13 +28,7 @@ public sealed partial class MainWindow
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        header.Children.Add(new TextBlock
-        {
-            Text = "ログ / 発声アドバイス",
-            FontSize = 12,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
+        header.Children.Add(SectionHeader("\uE90A", "ログ / 発声アドバイス"));
 
         _autoAdviceCheck = new CheckBox
         {
@@ -47,12 +41,12 @@ public sealed partial class MainWindow
         Grid.SetColumn(_autoAdviceCheck, 1);
         header.Children.Add(_autoAdviceCheck);
 
-        var compareButton = new Button { Content = "今すぐ比較" };
+        var compareButton = new Button { Content = IconContent("\uE8AB", "今すぐ比較"), MinHeight = 32 };
         compareButton.Click += (_, _) => CompareAndLog(manual: true);
         Grid.SetColumn(compareButton, 2);
         header.Children.Add(compareButton);
 
-        var clearButton = new Button { Content = "ログをクリア" };
+        var clearButton = new Button { Content = IconContent("\uE74D", "ログをクリア"), MinHeight = 32 };
         clearButton.Click += (_, _) => _logTextBox.Text = "";
         Grid.SetColumn(clearButton, 3);
         header.Children.Add(clearButton);
@@ -64,6 +58,7 @@ public sealed partial class MainWindow
             IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
+            FontFamily = FluentTheme.NumericFont,
             Height = 104,
         };
         ScrollViewer.SetVerticalScrollBarVisibility(

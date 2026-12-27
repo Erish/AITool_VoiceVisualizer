@@ -72,6 +72,10 @@ public sealed class VoicePanel : Grid
     private readonly TextBlock _titleText;
     private readonly TextBlock _subtitle;
     private readonly List<(TextBlock Text, int Series)> _legendItems = new();
+    private readonly List<(Microsoft.UI.Xaml.Shapes.Ellipse Dot, int Series)> _legendDots = new();
+    private FontIcon _headerIcon = null!;
+    private FontIcon _emptyIcon = null!;
+    private StackPanel _emptyState = null!;
     private Border _waveBorder = null!;
     private Border _graphBorder = null!;
     private readonly TextBlock _pitchText;
@@ -92,42 +96,53 @@ public sealed class VoicePanel : Grid
     /// <summary>Live panels label the time axis as "-10s ... now".</summary>
     public bool RelativeTimeAxis { get; set; }
 
-    public VoicePanel(string title, string emptyMessage)
+    public VoicePanel(string title, string emptyMessage, string iconGlyph = "\uE720")
     {
-        Background = new SolidColorBrush(CardBackground);
-        BorderBrush = new SolidColorBrush(CardStroke);
+        Background = FluentTheme.CardBackground(_isDark);
+        BorderBrush = FluentTheme.CardStroke(_isDark);
         BorderThickness = new Thickness(1);
         CornerRadius = new CornerRadius(8);
-        Padding = new Thickness(10, 8, 10, 8);
-        RowSpacing = 4;
+        Padding = new Thickness(16, 12, 16, 12);
+        RowSpacing = 8;
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(64) });
         RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var header = new Grid();
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
+        _headerIcon = new FontIcon
+        {
+            Glyph = iconGlyph,
+            FontSize = 16,
+            Foreground = FluentTheme.AccentText(_isDark),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        header.Children.Add(_headerIcon);
         _titleText = new TextBlock
         {
             Text = title,
-            FontSize = 16,
+            FontSize = 15,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(PrimaryTextColor),
+            Foreground = FluentTheme.PrimaryText(_isDark),
+            VerticalAlignment = VerticalAlignment.Center,
         };
         var titleText = _titleText;
+        Grid.SetColumn(titleText, 1);
         _subtitle = new TextBlock
         {
             Text = "",
-            FontSize = 12,
-            Foreground = new SolidColorBrush(LabelColor),
+            FontSize = 11,
+            Foreground = FluentTheme.SecondaryText(_isDark),
             HorizontalAlignment = HorizontalAlignment.Right,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        Grid.SetColumn(_subtitle, 1);
+        Grid.SetColumn(_subtitle, 2);
         header.Children.Add(titleText);
         header.Children.Add(_subtitle);
         Children.Add(header);
@@ -137,9 +152,10 @@ public sealed class VoicePanel : Grid
             Orientation = Orientation.Horizontal,
             Spacing = 18,
         };
-        _pitchText = Readout("ピッチ: -", PitchColor, 15);
+        _pitchText = Readout("ピッチ: -", PitchColor, 20);
+        _pitchText.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         _formantText = Readout("F1: -  F2: -  F3: -  F4: -", PrimaryTextColor, 13);
-        _levelText = Readout("", LabelColor, 12);
+        _levelText = Readout("", LabelColor, 11);
         readouts.Children.Add(_pitchText);
         readouts.Children.Add(_formantText);
         readouts.Children.Add(_levelText);
@@ -160,29 +176,37 @@ public sealed class VoicePanel : Grid
         {
             Text = emptyMessage,
             FontSize = 13,
-            Foreground = new SolidColorBrush(LabelColor),
+            Foreground = FluentTheme.SecondaryText(_isDark),
             HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
             TextAlignment = TextAlignment.Center,
         };
-        Grid.SetRow(_emptyText, 3);
-        Children.Add(_emptyText);
+        _emptyIcon = new FontIcon
+        {
+            Glyph = iconGlyph,
+            FontSize = 28,
+            Foreground = FluentTheme.SecondaryText(_isDark),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        _emptyState = new StackPanel
+        {
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _emptyState.Children.Add(_emptyIcon);
+        _emptyState.Children.Add(_emptyText);
+        Grid.SetRow(_emptyState, 3);
+        Children.Add(_emptyState);
 
         var legend = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             Spacing = 14,
         };
-        var pitchLegend = Readout("― ピッチ", PitchColor, 12);
-        _legendItems.Add((pitchLegend, -1));
-        legend.Children.Add(pitchLegend);
+        legend.Children.Add(LegendChip("ピッチ", -1));
         for (int i = 0; i < 4; i++)
-        {
-            var item = Readout($"― F{i + 1}", FormantColors[i], 12);
-            _legendItems.Add((item, i));
-            legend.Children.Add(item);
-        }
-        var axisLegend = Readout("縦軸: 周波数 Hz（対数）", LabelColor, 12);
+            legend.Children.Add(LegendChip($"F{i + 1}", i));
+        var axisLegend = Readout("縦軸: 周波数 Hz（対数）", LabelColor, 11);
         _legendItems.Add((axisLegend, -2));
         legend.Children.Add(axisLegend);
         Grid.SetRow(legend, 4);
@@ -192,8 +216,33 @@ public sealed class VoicePanel : Grid
         _graphCanvas.SizeChanged += (_, _) => Redraw();
     }
 
+    private StackPanel LegendChip(string label, int series)
+    {
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 8,
+            Height = 8,
+            Fill = new SolidColorBrush(
+                series < 0 ? PitchColor : FormantColors[series]),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _legendDots.Add((dot, series));
+        var text = Readout(label,
+            series < 0 ? PitchColor : FormantColors[series], 11);
+        _legendItems.Add((text, series));
+        var chip = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 4,
+        };
+        chip.Children.Add(dot);
+        chip.Children.Add(text);
+        return chip;
+    }
+
     private static TextBlock Readout(string text, Color color, double fontSize) => new()
     {
+        FontFamily = FluentTheme.NumericFont,
         Text = text,
         FontSize = fontSize,
         Foreground = new SolidColorBrush(color),
@@ -213,20 +262,25 @@ public sealed class VoicePanel : Grid
     public void ApplyTheme(bool isDark)
     {
         _isDark = isDark;
-        Background = new SolidColorBrush(CardBackground);
-        BorderBrush = new SolidColorBrush(CardStroke);
+        Background = FluentTheme.CardBackground(isDark);
+        BorderBrush = FluentTheme.CardStroke(isDark);
         foreach (Border border in new[] { _waveBorder, _graphBorder })
         {
             if (border is null) continue;
             border.Background = new SolidColorBrush(GraphBackground);
             border.BorderBrush = new SolidColorBrush(CardStroke);
         }
-        _titleText.Foreground = new SolidColorBrush(PrimaryTextColor);
-        _subtitle.Foreground = new SolidColorBrush(LabelColor);
+        _headerIcon.Foreground = FluentTheme.AccentText(isDark);
+        _titleText.Foreground = FluentTheme.PrimaryText(isDark);
+        _subtitle.Foreground = FluentTheme.SecondaryText(isDark);
         _pitchText.Foreground = new SolidColorBrush(PitchColor);
         _formantText.Foreground = new SolidColorBrush(PrimaryTextColor);
         _levelText.Foreground = new SolidColorBrush(LabelColor);
-        _emptyText.Foreground = new SolidColorBrush(LabelColor);
+        _emptyText.Foreground = FluentTheme.SecondaryText(isDark);
+        _emptyIcon.Foreground = FluentTheme.SecondaryText(isDark);
+        foreach ((Microsoft.UI.Xaml.Shapes.Ellipse dot, int series) in _legendDots)
+            dot.Fill = new SolidColorBrush(
+                series < 0 ? PitchColor : FormantColors[series]);
         foreach ((TextBlock text, int series) in _legendItems)
         {
             text.Foreground = new SolidColorBrush(series switch
@@ -250,7 +304,7 @@ public sealed class VoicePanel : Grid
         _windowStart = windowStart;
         _windowEnd = Math.Max(windowEnd, windowStart + 0.1);
         _cursorSeconds = cursorSeconds;
-        _emptyText.Visibility = frames.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _emptyState.Visibility = frames.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         Redraw();
     }
 

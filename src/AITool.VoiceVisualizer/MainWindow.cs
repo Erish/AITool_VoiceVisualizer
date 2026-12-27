@@ -1,6 +1,7 @@
 using AITool.VoiceVisualizer.Core;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Windows.ApplicationModel.DataTransfer;
@@ -18,6 +19,7 @@ public sealed partial class MainWindow : Window
     private TextBlock _headerSubtitle = null!;
     private FontIcon _titleBarIcon = null!;
     private TextBlock _titleBarTitle = null!;
+    private FontIcon _statusIcon = null!;
     private bool _urlBoxFocused;
     private readonly List<Border> _cardBorders = new();
     private bool _statusIsError;
@@ -63,7 +65,16 @@ public sealed partial class MainWindow : Window
         // Custom WinUI 3 title bar: content extends into it and the
         // acrylic backdrop shows through, caption buttons stay system-drawn.
         ExtendsContentIntoTitleBar = true;
-        try { AppWindow.Resize(new SizeInt32(1400, 880)); } catch { }
+        try
+        {
+            AppWindow.Resize(new SizeInt32(1400, 880));
+            if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            {
+                presenter.PreferredMinimumWidth = 1024;
+                presenter.PreferredMinimumHeight = 680;
+            }
+        }
+        catch { }
         Content = BuildLayout();
         ApplyAppearance();
         Log("音声ファイルを読み込み、入力デバイスを開始して発声すると、" +
@@ -90,8 +101,8 @@ public sealed partial class MainWindow : Window
     {
         var root = new Grid
         {
-            Padding = new Thickness(12, 0, 12, 12),
-            RowSpacing = 8,
+            Padding = new Thickness(16, 0, 16, 16),
+            RowSpacing = 12,
             AllowDrop = true,
             // Transparent so the Desktop Acrylic backdrop shows through.
             Background = new SolidColorBrush(Colors.Transparent),
@@ -122,7 +133,7 @@ public sealed partial class MainWindow : Window
         var titleBar = new Grid
         {
             Height = 48,
-            Margin = new Thickness(-12, 0, -12, 0),
+            Margin = new Thickness(-16, 0, -16, 0),
             Padding = new Thickness(16, 0, 148, 0),
             Background = new SolidColorBrush(Colors.Transparent),
         };
@@ -149,7 +160,7 @@ public sealed partial class MainWindow : Window
         titleBarContent.Children.Add(_titleBarTitle);
         titleBarContent.Children.Add(new TextBlock
         {
-            Text = "v0.5.0",
+            Text = "v0.6.0",
             FontSize = 11,
             Foreground = new SolidColorBrush(SecondaryTextColor),
             VerticalAlignment = VerticalAlignment.Center,
@@ -167,12 +178,18 @@ public sealed partial class MainWindow : Window
 
         var titleStack = new StackPanel
         {
-            Spacing = 2,
+            Spacing = 4,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = "ピッチ・フォルマント比較",
+            FontSize = 20,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        });
         _headerSubtitle = new TextBlock
         {
-            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます",
+            Text = "オーディオ入力をリアルタイム表示し、音声ファイルと並べて比較できます",
             FontSize = 12,
             Foreground = new SolidColorBrush(SecondaryTextColor),
         };
@@ -222,13 +239,14 @@ public sealed partial class MainWindow : Window
         showFormants.Unchecked += (_, _) => SetSeriesVisibility(formants: false);
         settings.Children.Add(showFormants);
 
-        Grid.SetColumn(settings, 1);
-        header.Children.Add(settings);
+        Border settingsCard = ControlBorder(settings);
+        Grid.SetColumn(settingsCard, 1);
+        header.Children.Add(settingsCard);
         Grid.SetRow(header, 1);
         root.Children.Add(header);
 
         // Controls row: live input (left) / file (right), matching the panels.
-        var controls = new Grid { ColumnSpacing = 10 };
+        var controls = new Grid { ColumnSpacing = 12 };
         controls.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
         controls.ColumnDefinitions.Add(new ColumnDefinition
@@ -241,7 +259,7 @@ public sealed partial class MainWindow : Window
         root.Children.Add(controls);
 
         // Comparison panels.
-        var panels = new Grid { ColumnSpacing = 10 };
+        var panels = new Grid { ColumnSpacing = 12 };
         panels.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
         panels.ColumnDefinitions.Add(new ColumnDefinition
@@ -254,7 +272,8 @@ public sealed partial class MainWindow : Window
         };
         _filePanel = new VoicePanel(
             "ファイル",
-            "音声ファイルを開くと（ドラッグ＆ドロップ可）、\n全体のピッチとフォルマントが表示されます");
+            "音声ファイルを開くと（ドラッグ＆ドロップ可）、\n全体のピッチとフォルマントが表示されます",
+            "\uE8D6");
         panels.Children.Add(_livePanel);
         Grid.SetColumn(_filePanel, 1);
         panels.Children.Add(_filePanel);
@@ -265,15 +284,32 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(logPanel, 4);
         root.Children.Add(logPanel);
 
+        var statusRow = new Grid { ColumnSpacing = 8 };
+        statusRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        statusRow.ColumnDefinitions.Add(new ColumnDefinition
+            { Width = new GridLength(1, GridUnitType.Star) });
+        _statusIcon = new FontIcon
+        {
+            Glyph = "\uE946", // Info
+            FontSize = 14,
+            Foreground = new SolidColorBrush(AccentColor),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        statusRow.Children.Add(_statusIcon);
         _statusText = new TextBlock
         {
             Text = "入力デバイスを選んで開始するか、音声ファイルを開いてください。",
             FontSize = 12,
             Foreground = new SolidColorBrush(SecondaryTextColor),
             TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        Grid.SetRow(_statusText, 5);
-        root.Children.Add(_statusText);
+        Grid.SetColumn(_statusText, 1);
+        statusRow.Children.Add(_statusText);
+        Border statusCard = ControlBorder(statusRow);
+        statusCard.Padding = new Thickness(12, 8, 12, 8);
+        Grid.SetRow(statusCard, 5);
+        root.Children.Add(statusCard);
 
         ApplyOptionsToPanels();
         return root;
@@ -281,13 +317,8 @@ public sealed partial class MainWindow : Window
 
     private Border BuildLiveControls()
     {
-        var stack = new StackPanel { Spacing = 6 };
-        stack.Children.Add(new TextBlock
-        {
-            Text = "オーディオ入力デバイス",
-            FontSize = 12,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        });
+        var stack = new StackPanel { Spacing = 8 };
+        stack.Children.Add(SectionHeader("\uE720", "ライブ入力"));
 
         var row = new Grid { ColumnSpacing = 6 };
         row.ColumnDefinitions.Add(new ColumnDefinition
@@ -300,15 +331,17 @@ public sealed partial class MainWindow : Window
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             PlaceholderText = "入力デバイスが見つかりません",
+            MinHeight = 32,
         };
+        AutomationProperties.SetName(_deviceCombo, "オーディオ入力デバイス");
         row.Children.Add(_deviceCombo);
 
-        var refreshButton = new Button { Content = "更新" };
+        var refreshButton = new Button { Content = IconContent("\uE72C", "更新") };
         refreshButton.Click += (_, _) => RefreshDevices();
         Grid.SetColumn(refreshButton, 1);
         row.Children.Add(refreshButton);
 
-        _startStopButton = new Button { Content = "開始" };
+        _startStopButton = AccentButton(IconContent("\uE768", "開始"));
         _startStopButton.Click += (_, _) => ToggleCapture();
         Grid.SetColumn(_startStopButton, 2);
         row.Children.Add(_startStopButton);
@@ -349,13 +382,8 @@ public sealed partial class MainWindow : Window
 
     private Border BuildFileControls()
     {
-        var stack = new StackPanel { Spacing = 6 };
-        stack.Children.Add(new TextBlock
-        {
-            Text = "音声ファイル（比較用）",
-            FontSize = 12,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        });
+        var stack = new StackPanel { Spacing = 8 };
+        stack.Children.Add(SectionHeader("\uE8D6", "ファイル / YouTube（比較用）"));
 
         var row = new Grid { ColumnSpacing = 6 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -365,7 +393,7 @@ public sealed partial class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        _openFileButton = new Button { Content = "ファイルを開く" };
+        _openFileButton = new Button { Content = IconContent("\uE838", "ファイルを開く"), MinHeight = 32 };
         _openFileButton.Click += async (_, _) => await PickAndLoadFileAsync();
         row.Children.Add(_openFileButton);
 
@@ -380,7 +408,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(_fileNameText, 1);
         row.Children.Add(_fileNameText);
 
-        _playButton = new Button { Content = "再生", IsEnabled = false };
+        _playButton = new Button { Content = IconContent("\uE768", "再生"), IsEnabled = false, MinHeight = 32 };
         _playButton.Click += (_, _) => TogglePlayback();
         Grid.SetColumn(_playButton, 2);
         row.Children.Add(_playButton);
@@ -393,7 +421,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(_loopCheck, 3);
         row.Children.Add(_loopCheck);
 
-        _csvButton = new Button { Content = "CSV保存", IsEnabled = false };
+        _csvButton = new Button { Content = IconContent("\uE74E", "CSV保存"), IsEnabled = false, MinHeight = 32 };
         _csvButton.Click += async (_, _) => await SaveCsvAsync();
         Grid.SetColumn(_csvButton, 4);
         row.Children.Add(_csvButton);
@@ -413,6 +441,7 @@ public sealed partial class MainWindow : Window
             MinHeight = 32,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        AutomationProperties.SetName(_youtubeUrlBox, "YouTubeのURL");
         _youtubeUrlBox.GotFocus += (_, _) =>
         {
             _urlBoxFocused = true;
@@ -430,7 +459,7 @@ public sealed partial class MainWindow : Window
             }
         };
         urlRow.Children.Add(_youtubeUrlBox);
-        var pasteButton = new Button { Content = "貼り付け" };
+        var pasteButton = new Button { Content = IconContent("\uE77F", "貼り付け"), MinHeight = 32 };
         pasteButton.Click += async (_, _) =>
         {
             try
@@ -454,7 +483,7 @@ public sealed partial class MainWindow : Window
         };
         Grid.SetColumn(pasteButton, 1);
         urlRow.Children.Add(pasteButton);
-        _youtubeButton = new Button { Content = "URLから読み込む" };
+        _youtubeButton = AccentButton(IconContent("\uE896", "URLから読み込む"));
         _youtubeButton.Click += async (_, _) => await LoadYouTubeAsync();
         Grid.SetColumn(_youtubeButton, 2);
         urlRow.Children.Add(_youtubeButton);
@@ -472,6 +501,7 @@ public sealed partial class MainWindow : Window
             IsEnabled = false,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        AutomationProperties.SetName(_positionSlider, "再生位置");
         _positionSlider.ValueChanged += (_, e) => OnPositionSliderChanged(e.NewValue);
         positionRow.Children.Add(_positionSlider);
         _positionText = new TextBlock
@@ -488,15 +518,71 @@ public sealed partial class MainWindow : Window
         return ControlBorder(stack);
     }
 
+    /// <summary>Section header: Fluent icon + semibold title (14px).</summary>
+    private StackPanel SectionHeader(string glyph, string title)
+    {
+        var header = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+        };
+        header.Children.Add(new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 16,
+            Foreground = FluentTheme.AccentText(_isDark),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontSize = 14,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return header;
+    }
+
+    /// <summary>Button content: Fluent icon + label, never emoji.</summary>
+    internal static StackPanel IconContent(string glyph, string text)
+    {
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+        };
+        content.Children.Add(new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 14,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = text,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        return content;
+    }
+
+    /// <summary>Primary action button using the Fluent accent style.</summary>
+    private static Button AccentButton(object content)
+    {
+        var button = new Button { Content = content, MinHeight = 32 };
+        if (FluentTheme.AccentButtonStyle is Style style)
+            button.Style = style;
+        return button;
+    }
+
     private Border ControlBorder(UIElement child)
     {
         var border = new Border
         {
-            Background = new SolidColorBrush(CardBackgroundColor),
-            BorderBrush = new SolidColorBrush(CardStrokeColor),
+            Background = FluentTheme.CardBackground(_isDark),
+            BorderBrush = FluentTheme.CardStroke(_isDark),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10, 8, 10, 8),
+            Padding = new Thickness(16, 12, 16, 12),
             Child = child,
         };
         _cardBorders.Add(border);
@@ -559,15 +645,16 @@ public sealed partial class MainWindow : Window
     {
         foreach (Border border in _cardBorders)
         {
-            border.Background = new SolidColorBrush(CardBackgroundColor);
-            border.BorderBrush = new SolidColorBrush(CardStrokeColor);
+            border.Background = FluentTheme.CardBackground(_isDark);
+            border.BorderBrush = FluentTheme.CardStroke(_isDark);
         }
-        var secondary = new SolidColorBrush(SecondaryTextColor);
+        Brush secondary = FluentTheme.SecondaryText(_isDark);
+        if (_statusIcon is not null && !_statusIsError)
+            _statusIcon.Foreground = FluentTheme.AccentText(_isDark);
         if (_titleBarIcon is not null)
-            _titleBarIcon.Foreground = new SolidColorBrush(AccentColor);
+            _titleBarIcon.Foreground = FluentTheme.AccentText(_isDark);
         if (_titleBarTitle is not null)
-            _titleBarTitle.Foreground = new SolidColorBrush(
-                _isDark ? Colors.White : Color.FromArgb(255, 27, 27, 27));
+            _titleBarTitle.Foreground = FluentTheme.PrimaryText(_isDark);
         if (_headerSubtitle is not null) _headerSubtitle.Foreground = secondary;
         if (_liveStatusText is not null) _liveStatusText.Foreground = secondary;
         if (_fileNameText is not null) _fileNameText.Foreground = secondary;
@@ -660,7 +747,15 @@ public sealed partial class MainWindow : Window
     {
         _statusIsError = isError;
         _statusText.Text = text;
-        _statusText.Foreground = new SolidColorBrush(
-            isError ? Colors.IndianRed : SecondaryTextColor);
+        _statusText.Foreground = isError
+            ? new SolidColorBrush(Colors.IndianRed)
+            : FluentTheme.SecondaryText(_isDark);
+        if (_statusIcon is not null)
+        {
+            _statusIcon.Glyph = isError ? "\uEA39" : "\uE946";
+            _statusIcon.Foreground = isError
+                ? new SolidColorBrush(Colors.IndianRed)
+                : FluentTheme.AccentText(_isDark);
+        }
     }
 }

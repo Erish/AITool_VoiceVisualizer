@@ -75,7 +75,7 @@ public sealed partial class MainWindow
             ClearLiveHistory();
             _capture.Start(device.Id);
             _liveSampleRate = _capture.SampleRate;
-            _startStopButton.Content = "停止";
+            _startStopButton.Content = IconContent("\uE71A", "停止");
             _liveStatusText.Text = "入力中";
             _livePanel.SetSubtitle($"{device.Name} / {_capture.FormatDescription}");
             Log($"ライブ入力を開始しました: {device.Name}（{_capture.FormatDescription}）");
@@ -110,7 +110,8 @@ public sealed partial class MainWindow
     private void StopCapture()
     {
         _capture.Stop();
-        if (_startStopButton is not null) _startStopButton.Content = "開始";
+        if (_startStopButton is not null)
+            _startStopButton.Content = IconContent("\uE768", "開始");
         if (_liveStatusText is not null) _liveStatusText.Text = "停止中";
         if (_levelBar is not null) _levelBar.Value = 0;
     }

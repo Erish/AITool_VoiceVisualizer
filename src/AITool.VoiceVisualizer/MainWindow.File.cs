@@ -76,7 +76,7 @@ public sealed partial class MainWindow
             _positionSlider.IsEnabled = true;
             _updatingSlider = false;
             _playButton.IsEnabled = true;
-            _playButton.Content = "再生";
+            _playButton.Content = IconContent("\uE768", "再生");
             _csvButton.IsEnabled = true;
             UpdateFilePanel(0);
 
@@ -171,7 +171,7 @@ public sealed partial class MainWindow
             if (_waveOut?.PlaybackState == PlaybackState.Playing)
             {
                 _waveOut.Pause();
-                _playButton.Content = "再生";
+                _playButton.Content = IconContent("\uE768", "再生");
                 return;
             }
 
@@ -184,7 +184,7 @@ public sealed partial class MainWindow
                 _waveOut.PlaybackStopped += OnPlaybackStopped;
             }
             _waveOut.Play();
-            _playButton.Content = "一時停止";
+            _playButton.Content = IconContent("\uE769", "一時停止");
         }
         catch (Exception ex)
         {
@@ -204,7 +204,7 @@ public sealed partial class MainWindow
                 _waveOut.Play();
                 return;
             }
-            _playButton.Content = "再生";
+            _playButton.Content = IconContent("\uE768", "再生");
             if (e.Exception is not null)
             {
                 SetStatus($"再生が停止しました: {e.Exception.Message}", isError: true);
@@ -223,7 +223,7 @@ public sealed partial class MainWindow
             _waveOut = null;
         }
         _playbackProvider = null;
-        if (_playButton is not null) _playButton.Content = "再生";
+        if (_playButton is not null) _playButton.Content = IconContent("\uE768", "再生");
     }
 
     private void UpdatePlaybackUi()
@@ -291,7 +291,7 @@ public sealed partial class MainWindow
         }
 
         _youtubeDownloadCts = new CancellationTokenSource();
-        _youtubeButton.Content = "キャンセル";
+        _youtubeButton.Content = IconContent("\uE711", "キャンセル");
         _openFileButton.IsEnabled = false;
         SetStatus("YouTubeから音声をダウンロード中です…");
         Log($"YouTube URLを読み込みます: {url}");
@@ -325,7 +325,7 @@ public sealed partial class MainWindow
         {
             _youtubeDownloadCts.Dispose();
             _youtubeDownloadCts = null;
-            _youtubeButton.Content = "URLから読み込む";
+            _youtubeButton.Content = IconContent("\uE896", "URLから読み込む");
             _openFileButton.IsEnabled = true;
         }
     }
