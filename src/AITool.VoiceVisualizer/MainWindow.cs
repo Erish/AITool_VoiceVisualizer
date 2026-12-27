@@ -14,6 +14,14 @@ public sealed partial class MainWindow : Window
 {
     private readonly AnalysisOptions _options = new();
     private bool _updatingSettings;
+    private Grid _root = null!;
+    private TextBlock _headerSubtitle = null!;
+    private readonly List<Border> _cardBorders = new();
+    private bool _statusIsError;
+    // Seeded from the app theme; updated on ActualThemeChanged. Reading
+    // ActualTheme before the window is activated can recurse inside WinUI.
+    private bool _isDark =
+        Application.Current?.RequestedTheme == ApplicationTheme.Dark;
 
     private VoicePanel _livePanel = null!;
     private VoicePanel _filePanel = null!;
@@ -51,6 +59,7 @@ public sealed partial class MainWindow : Window
         Title = "AITool VoiceVisualizer";
         try { AppWindow.Resize(new SizeInt32(1400, 880)); } catch { }
         Content = BuildLayout();
+        ApplyAppearance();
         Log("音声ファイルを読み込み、入力デバイスを開始して発声すると、" +
             "ファイルの音に近づけるための発声アドバイスをここに出力します。");
         RefreshDevices();
@@ -77,7 +86,10 @@ public sealed partial class MainWindow : Window
             Padding = new Thickness(12),
             RowSpacing = 8,
             AllowDrop = true,
+            // Transparent so the Desktop Acrylic backdrop shows through.
+            Background = new SolidColorBrush(Colors.Transparent),
         };
+        _root = root;
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition
@@ -111,12 +123,13 @@ public sealed partial class MainWindow : Window
             FontSize = 20,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
         });
-        titleStack.Children.Add(new TextBlock
+        _headerSubtitle = new TextBlock
         {
-            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.3.1）",
+            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.4.0）",
             FontSize = 12,
-            Foreground = new SolidColorBrush(Colors.Gray),
-        });
+            Foreground = new SolidColorBrush(SecondaryTextColor),
+        };
+        titleStack.Children.Add(_headerSubtitle);
         header.Children.Add(titleStack);
 
         var settings = new StackPanel
@@ -208,7 +221,7 @@ public sealed partial class MainWindow : Window
         {
             Text = "入力デバイスを選んで開始するか、音声ファイルを開いてください。",
             FontSize = 12,
-            Foreground = new SolidColorBrush(Colors.Gray),
+            Foreground = new SolidColorBrush(SecondaryTextColor),
             TextWrapping = TextWrapping.Wrap,
         };
         Grid.SetRow(_statusText, 4);
@@ -277,7 +290,7 @@ public sealed partial class MainWindow : Window
         {
             Text = "停止中",
             FontSize = 11,
-            Foreground = new SolidColorBrush(Colors.Gray),
+            Foreground = new SolidColorBrush(SecondaryTextColor),
         };
         Grid.SetColumn(_liveStatusText, 2);
         levelRow.Children.Add(_liveStatusText);
@@ -312,7 +325,7 @@ public sealed partial class MainWindow : Window
         {
             Text = "未選択（WAV / MP3 / M4A / MP4動画 / FLAC など）",
             FontSize = 12,
-            Foreground = new SolidColorBrush(Colors.Gray),
+            Foreground = new SolidColorBrush(SecondaryTextColor),
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
         };
@@ -376,7 +389,7 @@ public sealed partial class MainWindow : Window
         {
             Text = "0:00 / 0:00",
             FontSize = 11,
-            Foreground = new SolidColorBrush(Colors.Gray),
+            Foreground = new SolidColorBrush(SecondaryTextColor),
             VerticalAlignment = VerticalAlignment.Center,
         };
         Grid.SetColumn(_positionText, 1);
@@ -386,14 +399,94 @@ public sealed partial class MainWindow : Window
         return ControlBorder(stack);
     }
 
-    private static Border ControlBorder(UIElement child) => new()
+    private Border ControlBorder(UIElement child)
     {
-        BorderBrush = new SolidColorBrush(Color.FromArgb(90, 128, 128, 128)),
-        BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(8),
-        Padding = new Thickness(10, 8, 10, 8),
-        Child = child,
-    };
+        var border = new Border
+        {
+            Background = new SolidColorBrush(CardBackgroundColor),
+            BorderBrush = new SolidColorBrush(CardStrokeColor),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8),
+            Child = child,
+        };
+        _cardBorders.Add(border);
+        return border;
+    }
+
+    // Fluent card colors, translucent so the acrylic backdrop tints them.
+    private Color CardBackgroundColor => _isDark
+        ? Color.FromArgb(150, 44, 44, 44)
+        : Color.FromArgb(170, 255, 255, 255);
+    private Color CardStrokeColor => _isDark
+        ? Color.FromArgb(40, 255, 255, 255)
+        : Color.FromArgb(35, 0, 0, 0);
+    private Color SecondaryTextColor => _isDark
+        ? Color.FromArgb(255, 197, 197, 197)
+        : Color.FromArgb(255, 93, 93, 93);
+
+    /// <summary>
+    /// WinUI 3 appearance: follow the system light/dark theme live and put
+    /// the Desktop Acrylic (frosted glass) backdrop behind the window,
+    /// including a transparent title bar so it blends into the acrylic.
+    /// </summary>
+    private void ApplyAppearance()
+    {
+        _root.RequestedTheme = ElementTheme.Default; // system theme
+        try
+        {
+            SystemBackdrop = new DesktopAcrylicBackdrop();
+        }
+        catch
+        {
+            try { SystemBackdrop = new MicaBackdrop(); } catch { }
+        }
+
+        try
+        {
+            var titleBar = AppWindow.TitleBar;
+            titleBar.BackgroundColor = Colors.Transparent;
+            titleBar.InactiveBackgroundColor = Colors.Transparent;
+            titleBar.ButtonBackgroundColor = Colors.Transparent;
+            titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
+        }
+        catch { }
+
+        _root.ActualThemeChanged += (_, _) =>
+        {
+            _isDark = _root.ActualTheme == ElementTheme.Dark;
+            ApplyThemeColors();
+        };
+        ApplyThemeColors();
+        StartupLog.Write($"Appearance applied dark={_isDark}");
+    }
+
+    private void ApplyThemeColors()
+    {
+        foreach (Border border in _cardBorders)
+        {
+            border.Background = new SolidColorBrush(CardBackgroundColor);
+            border.BorderBrush = new SolidColorBrush(CardStrokeColor);
+        }
+        var secondary = new SolidColorBrush(SecondaryTextColor);
+        if (_headerSubtitle is not null) _headerSubtitle.Foreground = secondary;
+        if (_liveStatusText is not null) _liveStatusText.Foreground = secondary;
+        if (_fileNameText is not null) _fileNameText.Foreground = secondary;
+        if (_positionText is not null) _positionText.Foreground = secondary;
+        if (_statusText is not null && !_statusIsError)
+            _statusText.Foreground = secondary;
+        _livePanel?.ApplyTheme(_isDark);
+        _filePanel?.ApplyTheme(_isDark);
+
+        try
+        {
+            Color foreground = _isDark ? Colors.White : Colors.Black;
+            AppWindow.TitleBar.ForegroundColor = foreground;
+            AppWindow.TitleBar.ButtonForegroundColor = foreground;
+            AppWindow.TitleBar.ButtonInactiveForegroundColor = SecondaryTextColor;
+        }
+        catch { }
+    }
 
     private NumberBox MakeNumberBox(string label, double value, double minimum, double maximum)
     {
@@ -466,8 +559,9 @@ public sealed partial class MainWindow : Window
 
     private void SetStatus(string text, bool isError = false)
     {
+        _statusIsError = isError;
         _statusText.Text = text;
         _statusText.Foreground = new SolidColorBrush(
-            isError ? Colors.IndianRed : Colors.Gray);
+            isError ? Colors.IndianRed : SecondaryTextColor);
     }
 }

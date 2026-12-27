@@ -16,22 +16,64 @@ namespace AITool.VoiceVisualizer;
 /// </summary>
 public sealed class VoicePanel : Grid
 {
-    private static readonly Color PitchColor = Color.FromArgb(255, 34, 211, 238);
-    private static readonly Color[] FormantColors =
-    {
-        Color.FromArgb(255, 248, 113, 113), // F1 red
-        Color.FromArgb(255, 251, 146, 60),  // F2 orange
-        Color.FromArgb(255, 250, 204, 21),  // F3 yellow
-        Color.FromArgb(255, 163, 230, 53),  // F4 lime
-        Color.FromArgb(255, 232, 121, 249), // F5 magenta
-        Color.FromArgb(255, 148, 163, 184), // F6 slate
-    };
-    private static readonly Color WaveColor = Color.FromArgb(255, 100, 116, 139);
-    private static readonly Color GridColor = Color.FromArgb(70, 148, 163, 184);
-    private static readonly Color LabelColor = Color.FromArgb(255, 148, 163, 184);
-    private static readonly Color CursorColor = Color.FromArgb(220, 255, 255, 255);
+    // Fluent-style palette that follows the system light/dark theme.
+    // _isDark is seeded from the app theme and updated by the main window
+    // (reading ActualTheme before activation can recurse inside WinUI).
+    private bool _isDark =
+        Application.Current?.RequestedTheme == ApplicationTheme.Dark;
 
+    private Color PitchColor => _isDark
+        ? Color.FromArgb(255, 34, 211, 238)
+        : Color.FromArgb(255, 2, 132, 199);
+    private Color[] FormantColors => _isDark
+        ? new[]
+        {
+            Color.FromArgb(255, 248, 113, 113), // F1 red
+            Color.FromArgb(255, 251, 146, 60),  // F2 orange
+            Color.FromArgb(255, 250, 204, 21),  // F3 yellow
+            Color.FromArgb(255, 163, 230, 53),  // F4 lime
+            Color.FromArgb(255, 232, 121, 249), // F5 magenta
+            Color.FromArgb(255, 148, 163, 184), // F6 slate
+        }
+        : new[]
+        {
+            Color.FromArgb(255, 220, 38, 38),
+            Color.FromArgb(255, 234, 88, 12),
+            Color.FromArgb(255, 217, 119, 6),
+            Color.FromArgb(255, 101, 163, 13),
+            Color.FromArgb(255, 192, 38, 211),
+            Color.FromArgb(255, 100, 116, 139),
+        };
+    private Color WaveColor => _isDark
+        ? Color.FromArgb(255, 148, 163, 184)
+        : Color.FromArgb(255, 100, 116, 139);
+    private Color GridColor => _isDark
+        ? Color.FromArgb(70, 148, 163, 184)
+        : Color.FromArgb(60, 100, 116, 139);
+    private Color LabelColor => _isDark
+        ? Color.FromArgb(255, 168, 178, 193)
+        : Color.FromArgb(255, 90, 101, 116);
+    private Color CursorColor => _isDark
+        ? Color.FromArgb(220, 255, 255, 255)
+        : Color.FromArgb(200, 15, 23, 42);
+    private Color PrimaryTextColor => _isDark
+        ? Colors.White
+        : Color.FromArgb(255, 27, 27, 27);
+    private Color CardBackground => _isDark
+        ? Color.FromArgb(150, 44, 44, 44)
+        : Color.FromArgb(170, 255, 255, 255);
+    private Color GraphBackground => _isDark
+        ? Color.FromArgb(110, 0, 0, 0)
+        : Color.FromArgb(140, 255, 255, 255);
+    private Color CardStroke => _isDark
+        ? Color.FromArgb(40, 255, 255, 255)
+        : Color.FromArgb(35, 0, 0, 0);
+
+    private readonly TextBlock _titleText;
     private readonly TextBlock _subtitle;
+    private readonly List<(TextBlock Text, int Series)> _legendItems = new();
+    private Border _waveBorder = null!;
+    private Border _graphBorder = null!;
     private readonly TextBlock _pitchText;
     private readonly TextBlock _formantText;
     private readonly TextBlock _levelText;
@@ -52,7 +94,9 @@ public sealed class VoicePanel : Grid
 
     public VoicePanel(string title, string emptyMessage)
     {
-        Background = new SolidColorBrush(Color.FromArgb(255, 15, 23, 42));
+        Background = new SolidColorBrush(CardBackground);
+        BorderBrush = new SolidColorBrush(CardStroke);
+        BorderThickness = new Thickness(1);
         CornerRadius = new CornerRadius(8);
         Padding = new Thickness(10, 8, 10, 8);
         RowSpacing = 4;
@@ -66,13 +110,14 @@ public sealed class VoicePanel : Grid
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
-        var titleText = new TextBlock
+        _titleText = new TextBlock
         {
             Text = title,
             FontSize = 16,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = new SolidColorBrush(Colors.White),
+            Foreground = new SolidColorBrush(PrimaryTextColor),
         };
+        var titleText = _titleText;
         _subtitle = new TextBlock
         {
             Text = "",
@@ -93,7 +138,7 @@ public sealed class VoicePanel : Grid
             Spacing = 18,
         };
         _pitchText = Readout("ピッチ: -", PitchColor, 15);
-        _formantText = Readout("F1: -  F2: -  F3: -  F4: -", Colors.White, 13);
+        _formantText = Readout("F1: -  F2: -  F3: -  F4: -", PrimaryTextColor, 13);
         _levelText = Readout("", LabelColor, 12);
         readouts.Children.Add(_pitchText);
         readouts.Children.Add(_formantText);
@@ -101,11 +146,13 @@ public sealed class VoicePanel : Grid
         Grid.SetRow(readouts, 1);
         Children.Add(readouts);
 
-        var waveBorder = GraphBorder(_waveCanvas);
+        _waveBorder = GraphBorder(_waveCanvas);
+        var waveBorder = _waveBorder;
         Grid.SetRow(waveBorder, 2);
         Children.Add(waveBorder);
 
-        var graphBorder = GraphBorder(_graphCanvas);
+        _graphBorder = GraphBorder(_graphCanvas);
+        var graphBorder = _graphBorder;
         Grid.SetRow(graphBorder, 3);
         Children.Add(graphBorder);
 
@@ -126,10 +173,18 @@ public sealed class VoicePanel : Grid
             Orientation = Orientation.Horizontal,
             Spacing = 14,
         };
-        legend.Children.Add(Readout("― ピッチ", PitchColor, 12));
+        var pitchLegend = Readout("― ピッチ", PitchColor, 12);
+        _legendItems.Add((pitchLegend, -1));
+        legend.Children.Add(pitchLegend);
         for (int i = 0; i < 4; i++)
-            legend.Children.Add(Readout($"― F{i + 1}", FormantColors[i], 12));
-        legend.Children.Add(Readout("縦軸: 周波数 Hz（対数）", LabelColor, 12));
+        {
+            var item = Readout($"― F{i + 1}", FormantColors[i], 12);
+            _legendItems.Add((item, i));
+            legend.Children.Add(item);
+        }
+        var axisLegend = Readout("縦軸: 周波数 Hz（対数）", LabelColor, 12);
+        _legendItems.Add((axisLegend, -2));
+        legend.Children.Add(axisLegend);
         Grid.SetRow(legend, 4);
         Children.Add(legend);
 
@@ -145,14 +200,44 @@ public sealed class VoicePanel : Grid
         VerticalAlignment = VerticalAlignment.Center,
     };
 
-    private static Border GraphBorder(Canvas canvas) => new()
+    private Border GraphBorder(Canvas canvas) => new()
     {
-        Background = new SolidColorBrush(Color.FromArgb(255, 2, 6, 23)),
-        BorderBrush = new SolidColorBrush(Color.FromArgb(255, 51, 65, 85)),
+        Background = new SolidColorBrush(GraphBackground),
+        BorderBrush = new SolidColorBrush(CardStroke),
         BorderThickness = new Thickness(1),
         CornerRadius = new CornerRadius(4),
         Child = canvas,
     };
+
+    /// <summary>Recolors the panel for the system light/dark theme.</summary>
+    public void ApplyTheme(bool isDark)
+    {
+        _isDark = isDark;
+        Background = new SolidColorBrush(CardBackground);
+        BorderBrush = new SolidColorBrush(CardStroke);
+        foreach (Border border in new[] { _waveBorder, _graphBorder })
+        {
+            if (border is null) continue;
+            border.Background = new SolidColorBrush(GraphBackground);
+            border.BorderBrush = new SolidColorBrush(CardStroke);
+        }
+        _titleText.Foreground = new SolidColorBrush(PrimaryTextColor);
+        _subtitle.Foreground = new SolidColorBrush(LabelColor);
+        _pitchText.Foreground = new SolidColorBrush(PitchColor);
+        _formantText.Foreground = new SolidColorBrush(PrimaryTextColor);
+        _levelText.Foreground = new SolidColorBrush(LabelColor);
+        _emptyText.Foreground = new SolidColorBrush(LabelColor);
+        foreach ((TextBlock text, int series) in _legendItems)
+        {
+            text.Foreground = new SolidColorBrush(series switch
+            {
+                -1 => PitchColor,
+                -2 => LabelColor,
+                _ => FormantColors[series],
+            });
+        }
+        Redraw();
+    }
 
     public void SetSubtitle(string text) => _subtitle.Text = text;
 
