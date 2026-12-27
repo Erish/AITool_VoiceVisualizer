@@ -16,6 +16,9 @@ public sealed partial class MainWindow : Window
     private bool _updatingSettings;
     private Grid _root = null!;
     private TextBlock _headerSubtitle = null!;
+    private FontIcon _titleBarIcon = null!;
+    private TextBlock _titleBarTitle = null!;
+    private bool _urlBoxFocused;
     private readonly List<Border> _cardBorders = new();
     private bool _statusIsError;
     // Seeded from the app theme; updated on ActualThemeChanged. Reading
@@ -57,6 +60,9 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         Title = "AITool VoiceVisualizer";
+        // Custom WinUI 3 title bar: content extends into it and the
+        // acrylic backdrop shows through, caption buttons stay system-drawn.
+        ExtendsContentIntoTitleBar = true;
         try { AppWindow.Resize(new SizeInt32(1400, 880)); } catch { }
         Content = BuildLayout();
         ApplyAppearance();
@@ -65,6 +71,7 @@ public sealed partial class MainWindow : Window
         RefreshDevices();
         _timer.Tick += (_, _) =>
         {
+            if (_urlBoxFocused) return;
             UpdateLivePanel();
             UpdatePlaybackUi();
             MaybeAutoAdvice();
@@ -83,19 +90,20 @@ public sealed partial class MainWindow : Window
     {
         var root = new Grid
         {
-            Padding = new Thickness(12),
+            Padding = new Thickness(12, 0, 12, 12),
             RowSpacing = 8,
             AllowDrop = true,
             // Transparent so the Desktop Acrylic backdrop shows through.
             Background = new SolidColorBrush(Colors.Transparent),
         };
         _root = root;
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // title bar
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // header
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // controls
         root.RowDefinitions.Add(new RowDefinition
-            { Height = new GridLength(1, GridUnitType.Star) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            { Height = new GridLength(1, GridUnitType.Star) });                  // panels
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // log
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // status
 
         root.DragOver += (_, e) =>
         {
@@ -110,22 +118,61 @@ public sealed partial class MainWindow : Window
                 await LoadFileAsync(file.Path);
         };
 
-        // Header: title + shared analysis settings.
+        // Custom title bar (drag region): icon + app name, Fluent style.
+        var titleBar = new Grid
+        {
+            Height = 48,
+            Margin = new Thickness(-12, 0, -12, 0),
+            Padding = new Thickness(16, 0, 148, 0),
+            Background = new SolidColorBrush(Colors.Transparent),
+        };
+        var titleBarContent = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 10,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        _titleBarIcon = new FontIcon
+        {
+            Glyph = "\uE720", // Microphone
+            FontSize = 18,
+            Foreground = new SolidColorBrush(AccentColor),
+        };
+        titleBarContent.Children.Add(_titleBarIcon);
+        _titleBarTitle = new TextBlock
+        {
+            Text = "AITool VoiceVisualizer",
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        titleBarContent.Children.Add(_titleBarTitle);
+        titleBarContent.Children.Add(new TextBlock
+        {
+            Text = "v0.4.1",
+            FontSize = 11,
+            Foreground = new SolidColorBrush(SecondaryTextColor),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        titleBar.Children.Add(titleBarContent);
+        Grid.SetRow(titleBar, 0);
+        root.Children.Add(titleBar);
+        SetTitleBar(titleBar);
+
+        // Header: description + shared analysis settings.
         var header = new Grid { ColumnSpacing = 16 };
         header.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var titleStack = new StackPanel { Spacing = 2 };
-        titleStack.Children.Add(new TextBlock
+        var titleStack = new StackPanel
         {
-            Text = "AITool VoiceVisualizer",
-            FontSize = 20,
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-        });
+            Spacing = 2,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         _headerSubtitle = new TextBlock
         {
-            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.4.0）",
+            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます",
             FontSize = 12,
             Foreground = new SolidColorBrush(SecondaryTextColor),
         };
@@ -177,6 +224,7 @@ public sealed partial class MainWindow : Window
 
         Grid.SetColumn(settings, 1);
         header.Children.Add(settings);
+        Grid.SetRow(header, 1);
         root.Children.Add(header);
 
         // Controls row: live input (left) / file (right), matching the panels.
@@ -189,7 +237,7 @@ public sealed partial class MainWindow : Window
         Border fileControls = BuildFileControls();
         Grid.SetColumn(fileControls, 1);
         controls.Children.Add(fileControls);
-        Grid.SetRow(controls, 1);
+        Grid.SetRow(controls, 2);
         root.Children.Add(controls);
 
         // Comparison panels.
@@ -210,11 +258,11 @@ public sealed partial class MainWindow : Window
         panels.Children.Add(_livePanel);
         Grid.SetColumn(_filePanel, 1);
         panels.Children.Add(_filePanel);
-        Grid.SetRow(panels, 2);
+        Grid.SetRow(panels, 3);
         root.Children.Add(panels);
 
         Border logPanel = BuildLogPanel();
-        Grid.SetRow(logPanel, 3);
+        Grid.SetRow(logPanel, 4);
         root.Children.Add(logPanel);
 
         _statusText = new TextBlock
@@ -224,7 +272,7 @@ public sealed partial class MainWindow : Window
             Foreground = new SolidColorBrush(SecondaryTextColor),
             TextWrapping = TextWrapping.Wrap,
         };
-        Grid.SetRow(_statusText, 4);
+        Grid.SetRow(_statusText, 5);
         root.Children.Add(_statusText);
 
         ApplyOptionsToPanels();
@@ -355,19 +403,60 @@ public sealed partial class MainWindow : Window
         urlRow.ColumnDefinitions.Add(new ColumnDefinition
             { Width = new GridLength(1, GridUnitType.Star) });
         urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        urlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _youtubeUrlBox = new TextBox
         {
             PlaceholderText = "YouTubeのURLを貼り付け（https://www.youtube.com/watch?v=...）",
+            IsReadOnly = false,
+            IsEnabled = true,
+            IsTabStop = true,
+            MinHeight = 32,
+            VerticalAlignment = VerticalAlignment.Center,
         };
+        _youtubeUrlBox.GotFocus += (_, _) =>
+        {
+            _urlBoxFocused = true;
+            StartupLog.Write("YouTube URL box got focus");
+        };
+        _youtubeUrlBox.LostFocus += (_, _) => _urlBoxFocused = false;
+        _youtubeUrlBox.Tapped += (_, _) =>
+            _youtubeUrlBox.Focus(FocusState.Programmatic);
         _youtubeUrlBox.KeyDown += async (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Enter)
+            {
+                e.Handled = true;
                 await LoadYouTubeAsync();
+            }
         };
         urlRow.Children.Add(_youtubeUrlBox);
+        var pasteButton = new Button { Content = "貼り付け" };
+        pasteButton.Click += async (_, _) =>
+        {
+            try
+            {
+                var content = Clipboard.GetContent();
+                if (content.Contains(StandardDataFormats.Text))
+                {
+                    _youtubeUrlBox.Text = (await content.GetTextAsync()).Trim();
+                    _youtubeUrlBox.Focus(FocusState.Programmatic);
+                    _youtubeUrlBox.Select(_youtubeUrlBox.Text.Length, 0);
+                }
+                else
+                {
+                    SetStatus("クリップボードにテキストがありません。", isError: true);
+                }
+            }
+            catch (Exception ex)
+            {
+                SetStatus($"貼り付けに失敗しました: {ex.Message}", isError: true);
+            }
+        };
+        Grid.SetColumn(pasteButton, 1);
+        urlRow.Children.Add(pasteButton);
         _youtubeButton = new Button { Content = "URLから読み込む" };
         _youtubeButton.Click += async (_, _) => await LoadYouTubeAsync();
-        Grid.SetColumn(_youtubeButton, 1);
+        Grid.SetColumn(_youtubeButton, 2);
         urlRow.Children.Add(_youtubeButton);
         stack.Children.Add(urlRow);
 
@@ -421,6 +510,9 @@ public sealed partial class MainWindow : Window
     private Color CardStrokeColor => _isDark
         ? Color.FromArgb(40, 255, 255, 255)
         : Color.FromArgb(35, 0, 0, 0);
+    private Color AccentColor => _isDark
+        ? Color.FromArgb(255, 76, 194, 255)
+        : Color.FromArgb(255, 0, 103, 192);
     private Color SecondaryTextColor => _isDark
         ? Color.FromArgb(255, 197, 197, 197)
         : Color.FromArgb(255, 93, 93, 93);
@@ -445,6 +537,8 @@ public sealed partial class MainWindow : Window
         try
         {
             var titleBar = AppWindow.TitleBar;
+            titleBar.PreferredHeightOption =
+                Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
             titleBar.BackgroundColor = Colors.Transparent;
             titleBar.InactiveBackgroundColor = Colors.Transparent;
             titleBar.ButtonBackgroundColor = Colors.Transparent;
@@ -469,6 +563,11 @@ public sealed partial class MainWindow : Window
             border.BorderBrush = new SolidColorBrush(CardStrokeColor);
         }
         var secondary = new SolidColorBrush(SecondaryTextColor);
+        if (_titleBarIcon is not null)
+            _titleBarIcon.Foreground = new SolidColorBrush(AccentColor);
+        if (_titleBarTitle is not null)
+            _titleBarTitle.Foreground = new SolidColorBrush(
+                _isDark ? Colors.White : Color.FromArgb(255, 27, 27, 27));
         if (_headerSubtitle is not null) _headerSubtitle.Foreground = secondary;
         if (_liveStatusText is not null) _liveStatusText.Foreground = secondary;
         if (_fileNameText is not null) _fileNameText.Foreground = secondary;
