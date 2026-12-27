@@ -149,7 +149,7 @@ public sealed partial class MainWindow : Window
         titleBarContent.Children.Add(_titleBarTitle);
         titleBarContent.Children.Add(new TextBlock
         {
-            Text = "v0.4.1",
+            Text = "v0.5.0",
             FontSize = 11,
             Foreground = new SolidColorBrush(SecondaryTextColor),
             VerticalAlignment = VerticalAlignment.Center,

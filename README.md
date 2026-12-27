@@ -19,6 +19,9 @@ Windowsのシステムテーマ（ライト/ダーク）に追従します。
   - WAV / MP3 / M4A / AAC / WMA / FLAC / AIFF / OGG をロード
   - MP4 / M4V 動画ファイルもロード可能（音声トラックを抽出して解析・再生）
   - YouTubeのURLを入力すると、動画の音声をダウンロードして読み込みます
+    （取得にはyt-dlpを使用。初回のみ公式のyt-dlp.exeを
+    %LocalAppData%\AITool.VoiceVisualizer\tools に自動ダウンロードし、
+    失敗時は自己更新して再試行、それでも駄目ならYoutubeExplodeに切り替えます）
     （`%LocalAppData%\AITool.VoiceVisualizer\downloads` にキャッシュされ、
     同じ動画の再読み込みは高速です。ダウンロード中はボタンでキャンセル可能）
     （ファイル選択ダイアログ、またはウィンドウへのドラッグ＆ドロップ）

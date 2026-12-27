@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using YoutubeExplode;
 using YoutubeExplode.Videos;
 using YoutubeExplode.Videos.Streams;
@@ -9,16 +13,35 @@ public sealed record YouTubeDownloadResult(
     string FilePath, string Title, string Author, TimeSpan? Duration, bool FromCache);
 
 /// <summary>
-/// Downloads the audio track of a YouTube video (via YoutubeExplode) into
-/// %LocalAppData%\AITool.VoiceVisualizer\downloads, preferring the MP4/M4A
-/// audio stream because Media Foundation decodes it reliably. Previously
-/// downloaded videos are reused from that cache.
+/// Downloads the audio track of a YouTube video into
+/// %LocalAppData%\AITool.VoiceVisualizer\downloads, preferring the M4A
+/// (AAC) audio stream because Media Foundation decodes it reliably.
+/// Previously downloaded videos are reused from that cache.
+///
+/// The primary engine is yt-dlp, which tracks YouTube's changes far more
+/// closely than YoutubeExplode (whose stream URLs started returning 403).
+/// A yt-dlp.exe on PATH is used if present; otherwise the official
+/// standalone build is downloaded once into
+/// %LocalAppData%\AITool.VoiceVisualizer\tools and kept up to date with
+/// its self-update when a download fails. YoutubeExplode remains as a
+/// fallback if yt-dlp cannot be obtained or fails.
 /// </summary>
 public static class YouTubeDownloader
 {
+    private const string YtDlpDownloadUrl =
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+
+    private static string AppDataDirectory => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "AITool.VoiceVisualizer");
+
+    private static string DownloadsDirectory =>
+        Path.Combine(AppDataDirectory, "downloads");
+
     public static async Task<YouTubeDownloadResult> DownloadAudioAsync(
         string url, IProgress<double>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Action<string>? log = null)
     {
         VideoId? videoId = VideoId.TryParse(url.Trim());
         if (videoId is null)
@@ -27,9 +50,293 @@ public static class YouTubeDownloader
                 "YouTubeの動画URLとして認識できませんでした。" +
                 "https://www.youtube.com/watch?v=... の形式で入力してください。");
         }
+        string id = videoId.Value.ToString();
+        string watchUrl = $"https://www.youtube.com/watch?v={id}";
 
+        Directory.CreateDirectory(DownloadsDirectory);
+        string? cached = FindCachedFile(id);
+        if (cached is not null)
+        {
+            progress?.Report(1);
+            string title = Path.GetFileNameWithoutExtension(cached);
+            title = title[..Math.Max(0, title.Length - id.Length - 3)].TrimEnd();
+            return new YouTubeDownloadResult(
+                cached, title.Length > 0 ? title : id, "", null, true);
+        }
+
+        Exception? ytDlpError = null;
+        try
+        {
+            return await DownloadWithYtDlpAsync(
+                watchUrl, progress, cancellationToken, log);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (InvalidDataException)
+        {
+            throw; // live stream etc.: retrying elsewhere will not help
+        }
+        catch (Exception ex)
+        {
+            ytDlpError = ex;
+            log?.Invoke($"yt-dlpでの取得に失敗しました: {ex.Message}");
+            log?.Invoke("YoutubeExplodeで再試行します…");
+        }
+
+        try
+        {
+            return await DownloadWithYoutubeExplodeAsync(
+                videoId.Value, progress, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                $"YouTubeからの取得に失敗しました。yt-dlp: {ytDlpError?.Message} / " +
+                $"YoutubeExplode: {ex.Message}" +
+                "（年齢制限・非公開・地域制限の動画や、ログインが必要な動画は取得できません）",
+                ex);
+        }
+    }
+
+    private static string? FindCachedFile(string videoId)
+    {
+        foreach (string file in Directory.EnumerateFiles(DownloadsDirectory))
+        {
+            string name = Path.GetFileName(file);
+            if (name.Contains($"[{videoId}]") &&
+                !name.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
+                new FileInfo(file).Length > 0)
+                return file;
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------ yt-dlp
+
+    private static async Task<YouTubeDownloadResult> DownloadWithYtDlpAsync(
+        string watchUrl, IProgress<double>? progress,
+        CancellationToken cancellationToken, Action<string>? log)
+    {
+        string ytDlp = await EnsureYtDlpAsync(progress, cancellationToken, log);
+        try
+        {
+            return await RunYtDlpDownloadAsync(
+                ytDlp, watchUrl, progress, cancellationToken, log);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException
+                                   and not InvalidDataException)
+        {
+            // YouTube changes break extractors regularly; self-update once
+            // and retry before giving up on yt-dlp.
+            log?.Invoke($"yt-dlpで失敗したため、yt-dlpを更新して再試行します: {ex.Message}");
+            await RunProcessAsync(ytDlp, new[] { "-U" }, null, cancellationToken);
+            return await RunYtDlpDownloadAsync(
+                ytDlp, watchUrl, progress, cancellationToken, log);
+        }
+    }
+
+    private static async Task<string> EnsureYtDlpAsync(
+        IProgress<double>? progress, CancellationToken cancellationToken,
+        Action<string>? log)
+    {
+        // Prefer a yt-dlp the user already has on PATH.
+        string? pathVariable = Environment.GetEnvironmentVariable("PATH");
+        if (pathVariable is not null)
+        {
+            foreach (string dir in pathVariable.Split(Path.PathSeparator))
+            {
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                string candidate = Path.Combine(dir.Trim(), "yt-dlp.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+
+        string toolsDirectory = Path.Combine(AppDataDirectory, "tools");
+        Directory.CreateDirectory(toolsDirectory);
+        string exePath = Path.Combine(toolsDirectory, "yt-dlp.exe");
+        if (File.Exists(exePath) && new FileInfo(exePath).Length > 1_000_000)
+            return exePath;
+
+        log?.Invoke("yt-dlpをダウンロードしています（初回のみ、約18MB）…");
+        string partialPath = exePath + ".part";
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("AITool-VoiceVisualizer");
+        using HttpResponseMessage response = await http.GetAsync(
+            YtDlpDownloadUrl, HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken);
+        response.EnsureSuccessStatusCode();
+        long? total = response.Content.Headers.ContentLength;
+        await using (Stream source =
+                     await response.Content.ReadAsStreamAsync(cancellationToken))
+        await using (FileStream destination = File.Create(partialPath))
+        {
+            byte[] buffer = new byte[81920];
+            long copied = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                await destination.WriteAsync(
+                    buffer.AsMemory(0, read), cancellationToken);
+                copied += read;
+                if (total is > 0) progress?.Report((double)copied / total.Value);
+            }
+        }
+        File.Move(partialPath, exePath, overwrite: true);
+        progress?.Report(0);
+        return exePath;
+    }
+
+    private static async Task<YouTubeDownloadResult> RunYtDlpDownloadAsync(
+        string ytDlp, string watchUrl, IProgress<double>? progress,
+        CancellationToken cancellationToken, Action<string>? log)
+    {
+        // Metadata first so live streams are rejected before downloading.
+        (int metaExit, string metaOut, string metaErr) = await RunProcessAsync(
+            ytDlp,
+            new[] { "--no-playlist", "--no-warnings", "-J", watchUrl },
+            null, cancellationToken);
+        if (metaExit != 0)
+            throw new InvalidOperationException(
+                $"yt-dlpが動画情報を取得できませんでした: {LastLines(metaErr)}");
+
+        string title = "";
+        string author = "";
+        TimeSpan? duration = null;
+        using (JsonDocument json = JsonDocument.Parse(metaOut))
+        {
+            JsonElement root = json.RootElement;
+            title = GetString(root, "title");
+            author = GetString(root, "uploader");
+            if (root.TryGetProperty("duration", out JsonElement durationElement) &&
+                durationElement.ValueKind == JsonValueKind.Number)
+                duration = TimeSpan.FromSeconds(durationElement.GetDouble());
+            bool isLive =
+                (root.TryGetProperty("is_live", out JsonElement liveElement) &&
+                 liveElement.ValueKind == JsonValueKind.True) ||
+                GetString(root, "live_status") == "is_live";
+            if (isLive || duration is null)
+            {
+                throw new InvalidDataException(
+                    "ライブ配信（または長さ不明の動画）は読み込めません。" +
+                    "アーカイブ動画のURLを指定してください。");
+            }
+        }
+        log?.Invoke($"yt-dlpで取得します: 「{title}」/ {author}");
+
+        string outputTemplate = Path.Combine(
+            DownloadsDirectory, "%(title)s [%(id)s].%(ext)s");
+        string? downloadedPath = null;
+        (int exit, _, string stderr) = await RunProcessAsync(
+            ytDlp,
+            new[]
+            {
+                "--no-playlist", "--no-warnings", "--newline", "--progress",
+                "-f", "ba[ext=m4a]/ba[acodec^=mp4a]/ba",
+                "-o", outputTemplate,
+                "--no-simulate", "--print", "after_move:filepath:%(filepath)s",
+                watchUrl,
+            },
+            line =>
+            {
+                Match match = Regex.Match(line, @"\[download\]\s+([\d.]+)%");
+                if (match.Success &&
+                    double.TryParse(match.Groups[1].Value,
+                        System.Globalization.CultureInfo.InvariantCulture,
+                        out double percent))
+                    progress?.Report(Math.Clamp(percent / 100, 0, 1));
+                else if (line.StartsWith("filepath:", StringComparison.Ordinal))
+                    downloadedPath = line["filepath:".Length..].Trim();
+            },
+            cancellationToken);
+        if (exit != 0 || downloadedPath is null || !File.Exists(downloadedPath))
+        {
+            throw new InvalidOperationException(
+                $"yt-dlpのダウンロードに失敗しました: {LastLines(stderr)}");
+        }
+        progress?.Report(1);
+        return new YouTubeDownloadResult(
+            downloadedPath, title, author, duration, false);
+    }
+
+    private static string GetString(JsonElement element, string property) =>
+        element.TryGetProperty(property, out JsonElement value) &&
+        value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? ""
+            : "";
+
+    private static string LastLines(string text)
+    {
+        string[] lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries |
+                                           StringSplitOptions.TrimEntries);
+        return lines.Length == 0 ? "(詳細なし)" : string.Join(" / ", lines.TakeLast(2));
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)>
+        RunProcessAsync(
+            string fileName, IReadOnlyList<string> arguments,
+            Action<string>? onStdoutLine, CancellationToken cancellationToken)
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = fileName,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        foreach (string argument in arguments)
+            startInfo.ArgumentList.Add(argument);
+
+        using var process = new Process { StartInfo = startInfo };
+        process.Start();
+        using CancellationTokenRegistration registration =
+            cancellationToken.Register(() =>
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+            });
+
+        var stdoutLines = new List<string>();
+        var stderrLines = new List<string>();
+        Task readStdout = ReadLinesAsync(process.StandardOutput, line =>
+        {
+            lock (stdoutLines) stdoutLines.Add(line);
+            onStdoutLine?.Invoke(line);
+        });
+        Task readStderr = ReadLinesAsync(process.StandardError, line =>
+        {
+            lock (stderrLines) stderrLines.Add(line);
+        });
+        await process.WaitForExitAsync(CancellationToken.None);
+        await Task.WhenAll(readStdout, readStderr);
+        cancellationToken.ThrowIfCancellationRequested();
+        return (process.ExitCode,
+                string.Join("\n", stdoutLines),
+                string.Join("\n", stderrLines));
+    }
+
+    private static async Task ReadLinesAsync(
+        StreamReader reader, Action<string> onLine)
+    {
+        string? line;
+        while ((line = await reader.ReadLineAsync()) is not null)
+            onLine(line);
+    }
+
+    // ----------------------------------------------------- YoutubeExplode
+
+    private static async Task<YouTubeDownloadResult>
+        DownloadWithYoutubeExplodeAsync(
+            VideoId videoId, IProgress<double>? progress,
+            CancellationToken cancellationToken)
+    {
         var youtube = new YoutubeClient();
-        Video video = await youtube.Videos.GetAsync(videoId.Value, cancellationToken);
+        Video video = await youtube.Videos.GetAsync(videoId, cancellationToken);
         if (video.Duration is null)
         {
             throw new InvalidDataException(
@@ -38,7 +345,7 @@ public static class YouTubeDownloader
         }
 
         StreamManifest manifest =
-            await youtube.Videos.Streams.GetManifestAsync(videoId.Value, cancellationToken);
+            await youtube.Videos.Streams.GetManifestAsync(videoId, cancellationToken);
         AudioOnlyStreamInfo[] audioStreams = manifest.GetAudioOnlyStreams().ToArray();
         if (audioStreams.Length == 0)
             throw new InvalidDataException("この動画には音声ストリームがありませんでした。");
@@ -59,12 +366,9 @@ public static class YouTubeDownloader
             var name => "." + name,
         };
 
-        string directory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AITool.VoiceVisualizer", "downloads");
-        Directory.CreateDirectory(directory);
-        string fileName = $"{SanitizeFileName(video.Title)} [{videoId.Value}]{extension}";
-        string filePath = Path.Combine(directory, fileName);
+        Directory.CreateDirectory(DownloadsDirectory);
+        string fileName = $"{SanitizeFileName(video.Title)} [{videoId}]{extension}";
+        string filePath = Path.Combine(DownloadsDirectory, fileName);
 
         if (File.Exists(filePath) &&
             new FileInfo(filePath).Length == stream.Size.Bytes && stream.Size.Bytes > 0)

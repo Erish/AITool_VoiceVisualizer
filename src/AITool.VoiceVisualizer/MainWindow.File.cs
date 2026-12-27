@@ -301,7 +301,7 @@ public sealed partial class MainWindow
         try
         {
             YouTubeDownloadResult result = await YouTubeDownloader.DownloadAudioAsync(
-                url, progress, _youtubeDownloadCts.Token);
+                url, progress, _youtubeDownloadCts.Token, message => Log(message));
             Log($"YouTubeから取得しました: 「{result.Title}」/ {result.Author}" +
                 (result.Duration is TimeSpan duration
                     ? $"（{VoicePanel.FormatTime(duration.TotalSeconds)}）"
