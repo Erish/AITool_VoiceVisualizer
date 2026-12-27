@@ -173,3 +173,72 @@ public class CoreTests
         Assert.Equal("-", NoteName.FromFrequency(0));
     }
 }
+
+public class VoiceComparisonTests
+{
+    private static List<AnalysisFrame> Frames(
+        double pitch, double f1, double f2, double f3, int count = 50)
+    {
+        var frames = new List<AnalysisFrame>();
+        for (int i = 0; i < count; i++)
+        {
+            frames.Add(new AnalysisFrame
+            {
+                TimeSeconds = i * 0.02,
+                Rms = 0.2,
+                PitchHz = pitch,
+                PitchClarity = 0.95,
+                Formants = new[]
+                {
+                    new Formant(f1, 80),
+                    new Formant(f2, 90),
+                    new Formant(f3, 120),
+                    new Formant(3500, 150),
+                },
+            });
+        }
+        return frames;
+    }
+
+    [Fact]
+    public void IdenticalVoiceScoresHigh()
+    {
+        var report = VoiceComparison.Compare(
+            Frames(200, 730, 1090, 2440), Frames(202, 740, 1100, 2450));
+        Assert.NotNull(report.Score);
+        Assert.True(report.Score!.Value >= 85, $"score={report.Score}");
+        Assert.Contains(report.Advice, a => a.Contains("ほぼ合っています"));
+    }
+
+    [Fact]
+    public void LowerClosedBackVoiceGetsArticulationAdvice()
+    {
+        // Live: lower pitch, smaller F1 (mouth closed), smaller F2 (tongue back).
+        var report = VoiceComparison.Compare(
+            Frames(220, 730, 1400, 2600), Frames(185, 520, 950, 2600));
+        Assert.NotNull(report.Score);
+        Assert.True(report.Score!.Value < 65, $"score={report.Score}");
+        Assert.Contains(report.Advice, a => a.Contains("高く発声"));
+        Assert.Contains(report.Advice, a => a.Contains("口をもう少し開け"));
+        Assert.Contains(report.Advice, a => a.Contains("舌を前に出し"));
+    }
+
+    [Fact]
+    public void HigherOpenFrontVoiceGetsReverseAdvice()
+    {
+        var report = VoiceComparison.Compare(
+            Frames(180, 500, 900, 2400), Frames(230, 800, 1600, 2400));
+        Assert.Contains(report.Advice, a => a.Contains("低く発声"));
+        Assert.Contains(report.Advice, a => a.Contains("口の開きを少し小さく"));
+        Assert.Contains(report.Advice, a => a.Contains("舌を奥に引き"));
+    }
+
+    [Fact]
+    public void MissingLiveVoiceExplainsWhatToDo()
+    {
+        var report = VoiceComparison.Compare(
+            Frames(200, 730, 1090, 2440), new List<AnalysisFrame>());
+        Assert.Null(report.Score);
+        Assert.Contains(report.Advice, a => a.Contains("母音を1〜2秒"));
+    }
+}

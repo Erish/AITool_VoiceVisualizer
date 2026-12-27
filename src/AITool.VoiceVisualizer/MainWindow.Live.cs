@@ -78,6 +78,7 @@ public sealed partial class MainWindow
             _startStopButton.Content = "停止";
             _liveStatusText.Text = "入力中";
             _livePanel.SetSubtitle($"{device.Name} / {_capture.FormatDescription}");
+            Log($"ライブ入力を開始しました: {device.Name}（{_capture.FormatDescription}）");
             SetStatus($"「{device.Name}」から入力中です。声を出すとピッチとフォルマントが表示されます。" +
                       "反応がない場合はWindowsのマイクのプライバシー設定を確認してください。");
         }

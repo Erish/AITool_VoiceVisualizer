@@ -30,6 +30,9 @@ public sealed partial class MainWindow : Window
     private TextBlock _positionText = null!;
     private Button _csvButton = null!;
 
+    private TextBox _logTextBox = null!;
+    private CheckBox _autoAdviceCheck = null!;
+
     private NumberBox _minPitchBox = null!;
     private NumberBox _maxPitchBox = null!;
     private NumberBox _maxFormantBox = null!;
@@ -46,11 +49,14 @@ public sealed partial class MainWindow : Window
         Title = "AITool VoiceVisualizer";
         try { AppWindow.Resize(new SizeInt32(1400, 880)); } catch { }
         Content = BuildLayout();
+        Log("音声ファイルを読み込み、入力デバイスを開始して発声すると、" +
+            "ファイルの音に近づけるための発声アドバイスをここに出力します。");
         RefreshDevices();
         _timer.Tick += (_, _) =>
         {
             UpdateLivePanel();
             UpdatePlaybackUi();
+            MaybeAutoAdvice();
         };
         _timer.Start();
         Closed += (_, _) =>
@@ -72,9 +78,9 @@ public sealed partial class MainWindow : Window
         };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition
             { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         root.DragOver += (_, e) =>
@@ -105,7 +111,7 @@ public sealed partial class MainWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.1.0）",
+            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.2.0）",
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.Gray),
         });
@@ -189,8 +195,12 @@ public sealed partial class MainWindow : Window
         panels.Children.Add(_livePanel);
         Grid.SetColumn(_filePanel, 1);
         panels.Children.Add(_filePanel);
-        Grid.SetRow(panels, 3);
+        Grid.SetRow(panels, 2);
         root.Children.Add(panels);
+
+        Border logPanel = BuildLogPanel();
+        Grid.SetRow(logPanel, 3);
+        root.Children.Add(logPanel);
 
         _statusText = new TextBlock
         {

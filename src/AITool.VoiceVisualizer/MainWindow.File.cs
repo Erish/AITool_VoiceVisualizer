@@ -83,6 +83,9 @@ public sealed partial class MainWindow
             string median = voiced > 0
                 ? $"、ピッチ中央値 {MedianPitch(frames):F0} Hz"
                 : "";
+            Log($"ファイルを読み込みました: {Path.GetFileName(path)}" +
+                $"（{VoicePanel.FormatTime(buffer.DurationSeconds)}、有声フレーム {voiced}/{frames.Count}" +
+                (voiced > 0 ? $"、ピッチ中央値 {MedianPitch(frames):F0} Hz" : "") + "）");
             SetStatus($"解析完了: {Path.GetFileName(path)}（{VoicePanel.FormatTime(buffer.DurationSeconds)}、" +
                       $"有声フレーム {voiced}/{frames.Count}{median}）。" +
                       "再生するとカーソルが動き、ライブ入力と並べて比較できます。");
