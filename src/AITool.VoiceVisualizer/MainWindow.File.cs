@@ -189,6 +189,7 @@ public sealed partial class MainWindow
         catch (Exception ex)
         {
             SetStatus($"再生に失敗しました: {ex.Message}", isError: true);
+            Log($"再生に失敗しました: {ex}");
         }
     }
 
@@ -205,7 +206,10 @@ public sealed partial class MainWindow
             }
             _playButton.Content = "再生";
             if (e.Exception is not null)
+            {
                 SetStatus($"再生が停止しました: {e.Exception.Message}", isError: true);
+                Log($"再生が停止しました: {e.Exception}");
+            }
         });
     }
 

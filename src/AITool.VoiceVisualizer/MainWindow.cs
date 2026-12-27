@@ -113,7 +113,7 @@ public sealed partial class MainWindow : Window
         });
         titleStack.Children.Add(new TextBlock
         {
-            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.3.0）",
+            Text = "オーディオ入力のピッチ・フォルマントをリアルタイム表示し、音声ファイルと並べて比較できます（v0.3.1）",
             FontSize = 12,
             Foreground = new SolidColorBrush(Colors.Gray),
         });

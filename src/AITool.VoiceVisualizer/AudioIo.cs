@@ -182,37 +182,52 @@ public static class AudioFileLoader
     }
 }
 
-/// <summary>Plays back the decoded mono buffer with seek support.</summary>
-public sealed class MonoSampleProvider : ISampleProvider
+/// <summary>
+/// Plays back the decoded mono buffer with seek support. Samples are
+/// handed to the output device as 16-bit PCM: feeding WaveOut an IEEE
+/// float format makes NAudio route through an ACM conversion that fails
+/// with "Source array type cannot be assigned to destination array type"
+/// on some systems.
+/// </summary>
+public sealed class MonoSampleProvider : IWaveProvider
 {
     private readonly float[] _samples;
+    private readonly int _sampleRate;
     private int _position;
 
     public MonoSampleProvider(AudioBuffer buffer)
     {
         _samples = buffer.Samples;
-        WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(buffer.SampleRate, 1);
+        _sampleRate = buffer.SampleRate;
+        WaveFormat = new WaveFormat(buffer.SampleRate, 16, 1);
     }
 
     public WaveFormat WaveFormat { get; }
     public double PositionSeconds =>
-        WaveFormat.SampleRate <= 0 ? 0 : (double)_position / WaveFormat.SampleRate;
+        _sampleRate <= 0 ? 0 : (double)_position / _sampleRate;
     public double DurationSeconds =>
-        WaveFormat.SampleRate <= 0 ? 0 : (double)_samples.Length / WaveFormat.SampleRate;
+        _sampleRate <= 0 ? 0 : (double)_samples.Length / _sampleRate;
     public bool AtEnd => _position >= _samples.Length;
 
     public void Seek(double seconds)
     {
         _position = Math.Clamp(
-            (int)(seconds * WaveFormat.SampleRate), 0, _samples.Length);
+            (int)(seconds * _sampleRate), 0, _samples.Length);
     }
 
-    public int Read(float[] buffer, int offset, int count)
+    public int Read(byte[] buffer, int offset, int count)
     {
-        int available = Math.Min(count, _samples.Length - _position);
-        if (available <= 0) return 0;
-        Array.Copy(_samples, _position, buffer, offset, available);
-        _position += available;
-        return available;
+        int frames = Math.Min(count / 2, _samples.Length - _position);
+        if (frames <= 0) return 0;
+        for (int i = 0; i < frames; i++)
+        {
+            short value = (short)Math.Clamp(
+                Math.Round(_samples[_position + i] * 32767),
+                short.MinValue, short.MaxValue);
+            buffer[offset + i * 2] = (byte)(value & 0xFF);
+            buffer[offset + i * 2 + 1] = (byte)((value >> 8) & 0xFF);
+        }
+        _position += frames;
+        return frames * 2;
     }
 }
