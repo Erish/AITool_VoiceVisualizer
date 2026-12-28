@@ -8,7 +8,7 @@
     <AssemblyName>AITool.VoiceVisualizer</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.6.0</Version>
+    <Version>0.6.1</Version>
     <Company>AITool</Company>
     <Product>AITool VoiceVisualizer</Product>
     <Description>Real-time pitch and formant visualizer for Windows (WinUI 3), with a loaded-file comparison panel.</Description>

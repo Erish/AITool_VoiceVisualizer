@@ -160,7 +160,7 @@ public sealed partial class MainWindow : Window
         titleBarContent.Children.Add(_titleBarTitle);
         titleBarContent.Children.Add(new TextBlock
         {
-            Text = "v0.6.0",
+            Text = "v0.6.1",
             FontSize = 11,
             Foreground = new SolidColorBrush(SecondaryTextColor),
             VerticalAlignment = VerticalAlignment.Center,
@@ -210,12 +210,17 @@ public sealed partial class MainWindow : Window
         settings.Children.Add(_maxFormantBox);
 
         var windowStack = new StackPanel { Spacing = 2 };
-        windowStack.Children.Add(new TextBlock { Text = "ライブ表示幅", FontSize = 11 });
+        windowStack.Children.Add(new TextBlock { Text = "表示幅（両パネル）", FontSize = 11 });
         _windowCombo = new ComboBox { Width = 92 };
         foreach (string label in new[] { "5秒", "10秒", "20秒", "30秒" })
             _windowCombo.Items.Add(label);
         _windowCombo.SelectedIndex = 1;
-        _windowCombo.SelectionChanged += (_, _) => UpdateLivePanel(force: true);
+        _windowCombo.SelectionChanged += (_, _) =>
+        {
+            UpdateLivePanel(force: true);
+            UpdateFilePanel(_playbackProvider?.PositionSeconds
+                            ?? _positionSlider?.Value ?? 0);
+        };
         windowStack.Children.Add(_windowCombo);
         settings.Children.Add(windowStack);
 

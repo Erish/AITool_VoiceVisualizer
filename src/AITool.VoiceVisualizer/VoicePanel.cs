@@ -333,6 +333,33 @@ public sealed class VoicePanel : Grid
         _levelText.Text = $"レベル {frame.RmsDb:F0} dB";
     }
 
+    /// <summary>Frames inside the visible window, via binary search.</summary>
+    private IReadOnlyList<AnalysisFrame> VisibleFrames()
+    {
+        int low = 0, high = _frames.Count;
+        while (low < high)
+        {
+            int middle = (low + high) / 2;
+            if (_frames[middle].TimeSeconds < _windowStart) low = middle + 1;
+            else high = middle;
+        }
+        int start = low;
+        high = _frames.Count;
+        while (low < high)
+        {
+            int middle = (low + high) / 2;
+            if (_frames[middle].TimeSeconds <= _windowEnd) low = middle + 1;
+            else high = middle;
+        }
+        int count = low - start;
+        if (count <= 0) return Array.Empty<AnalysisFrame>();
+        if (_frames is List<AnalysisFrame> list)
+            return list.GetRange(start, count);
+        var slice = new AnalysisFrame[count];
+        for (int i = 0; i < count; i++) slice[i] = _frames[start + i];
+        return slice;
+    }
+
     private double X(double time, double width) =>
         (time - _windowStart) / (_windowEnd - _windowStart) * width;
 
@@ -371,9 +398,8 @@ public sealed class VoicePanel : Grid
         var mins = new float[columns];
         var maxs = new float[columns];
         var filled = new bool[columns];
-        foreach (AnalysisFrame frame in _frames)
+        foreach (AnalysisFrame frame in VisibleFrames())
         {
-            if (frame.TimeSeconds < _windowStart || frame.TimeSeconds > _windowEnd) continue;
             int column = Math.Clamp((int)X(frame.TimeSeconds, width), 0, columns - 1);
             if (!filled[column])
             {
@@ -506,12 +532,8 @@ public sealed class VoicePanel : Grid
         Func<AnalysisFrame, double?> value, Color color, double thickness,
         double width, double height, double gapLimit, double maxJumpRatio)
     {
-        int inWindow = 0;
-        foreach (AnalysisFrame frame in _frames)
-        {
-            if (frame.TimeSeconds >= _windowStart && frame.TimeSeconds <= _windowEnd)
-                inWindow++;
-        }
+        IReadOnlyList<AnalysisFrame> visible = VisibleFrames();
+        int inWindow = visible.Count;
         int stride = Math.Max(1, inWindow / Math.Max(1, (int)(width * 1.5)));
 
         PointCollection? segment = null;
@@ -546,9 +568,8 @@ public sealed class VoicePanel : Grid
             segment = null;
         }
 
-        foreach (AnalysisFrame frame in _frames)
+        foreach (AnalysisFrame frame in visible)
         {
-            if (frame.TimeSeconds < _windowStart || frame.TimeSeconds > _windowEnd) continue;
             if (counter++ % stride != 0 && value(frame) is not null) continue;
 
             double? current = value(frame);

@@ -89,7 +89,7 @@ public sealed partial class MainWindow
                 (voiced > 0 ? $"、ピッチ中央値 {MedianPitch(frames):F0} Hz" : "") + "）");
             SetStatus($"解析完了: {Path.GetFileName(path)}（{VoicePanel.FormatTime(buffer.DurationSeconds)}、" +
                       $"有声フレーム {voiced}/{frames.Count}{median}）。" +
-                      "再生するとカーソルが動き、ライブ入力と並べて比較できます。");
+                      "再生するとライブ入力と同じ表示幅でスクロールし、並べて比較できます。");
         }
         catch (Exception ex)
         {
@@ -134,14 +134,23 @@ public sealed partial class MainWindow
             }, TaskScheduler.Default);
     }
 
+    /// <summary>
+    /// Shows the file in the same scrolling window as the live panel
+    /// (shared display-width setting): the window ends at the playback
+    /// position once it passes the first window, so playback and seek-bar
+    /// scrubbing scroll the pitch/formant tracks like live input.
+    /// </summary>
     private void UpdateFilePanel(double cursorSeconds)
     {
         if (_fileBuffer is null) return;
-        _filePanel.SetData(
-            _fileFrames, 0, Math.Max(0.1, _fileBuffer.DurationSeconds), cursorSeconds);
-        _filePanel.SetCurrentFrame(FrameAt(cursorSeconds));
+        double duration = Math.Max(0.1, _fileBuffer.DurationSeconds);
+        double position = Math.Clamp(cursorSeconds, 0, duration);
+        double width = LiveWindowSeconds;
+        double end = Math.Clamp(position, width, Math.Max(width, duration));
+        _filePanel.SetData(_fileFrames, end - width, end, position);
+        _filePanel.SetCurrentFrame(FrameAt(position));
         _positionText.Text =
-            $"{VoicePanel.FormatTime(cursorSeconds)} / {VoicePanel.FormatTime(_fileBuffer.DurationSeconds)}";
+            $"{VoicePanel.FormatTime(position)} / {VoicePanel.FormatTime(duration)}";
     }
 
     private AnalysisFrame? FrameAt(double seconds)
