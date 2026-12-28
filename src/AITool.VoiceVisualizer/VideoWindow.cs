@@ -44,9 +44,16 @@ public sealed class VideoWindow : Window
         }
         Closed += (_, _) =>
         {
-            try { _player.Pause(); } catch { }
-            _player.Source = null;
-            _player.Dispose();
+            // Detach without disposing: disposing a MediaPlayer that is
+            // still playing can crash the whole process. The player is
+            // left for the GC once playback has stopped.
+            try
+            {
+                _player.Pause();
+                _element.SetMediaPlayer(null);
+                _player.Source = null;
+            }
+            catch { }
         };
     }
 
@@ -59,15 +66,25 @@ public sealed class VideoWindow : Window
         _player.Pause();
     }
 
-    public double PositionSeconds => _player.PlaybackSession.Position.TotalSeconds;
+    public double PositionSeconds
+    {
+        get
+        {
+            try { return _player.PlaybackSession.Position.TotalSeconds; }
+            catch { return 0; }
+        }
+    }
 
     public void PlayAt(double seconds)
     {
         Seek(seconds);
-        _player.Play();
+        try { _player.Play(); } catch { }
     }
 
-    public void Pause() => _player.Pause();
+    public void Pause()
+    {
+        try { _player.Pause(); } catch { }
+    }
 
     public void Seek(double seconds)
     {

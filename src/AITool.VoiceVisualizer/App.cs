@@ -47,6 +47,9 @@ public sealed partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         StartupLog.Write("OnLaunched");
+        // The popup video window closing must never end the app; exit is
+        // driven explicitly from the main window's Closed handler.
+        DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
         var window = new MainWindow();
         StartupLog.Write("MainWindow created");
         window.Activate();

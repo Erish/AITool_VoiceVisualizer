@@ -95,6 +95,7 @@ public sealed partial class MainWindow : Window
             StopCapture();
             StopPlayback();
             _videoWindow?.Close();
+            Application.Current?.Exit();
         };
         StartupLog.Write("MainWindow layout built");
     }
@@ -162,7 +163,7 @@ public sealed partial class MainWindow : Window
         titleBarContent.Children.Add(_titleBarTitle);
         titleBarContent.Children.Add(new TextBlock
         {
-            Text = "v0.7.0",
+            Text = "v0.7.1",
             FontSize = 11,
             Foreground = new SolidColorBrush(SecondaryTextColor),
             VerticalAlignment = VerticalAlignment.Center,

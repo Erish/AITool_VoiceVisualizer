@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -36,6 +37,8 @@ public static class YouTubeDownloader
 {
     private const string YtDlpDownloadUrl =
         "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
+    private const string FfmpegDownloadUrl =
+        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
 
     private static string AppDataDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -60,13 +63,14 @@ public static class YouTubeDownloader
         string watchUrl = $"https://www.youtube.com/watch?v={id}";
 
         Directory.CreateDirectory(DownloadsDirectory);
-        string? cachedAudio = FindCachedFile(id, video: false);
-        string? cachedVideo = FindCachedFile(id, video: true);
-        if (cachedAudio is not null && cachedVideo is not null)
+        string? cachedMp4 = FindCachedCombinedMp4(id);
+        if (cachedMp4 is not null)
         {
             progress?.Report(1);
-            return CachedResult(cachedAudio, cachedVideo, id);
+            return CachedResult(cachedMp4, cachedMp4, id);
         }
+        string? cachedAudio = FindCachedFile(id, video: false);
+        string? cachedVideo = FindCachedFile(id, video: true);
 
         Exception? ytDlpError = null;
         try
@@ -251,6 +255,36 @@ public static class YouTubeDownloader
         log?.Invoke($"yt-dlpで取得します: 「{title}」/ {author}");
 
         string videoId = watchUrl[(watchUrl.IndexOf("v=", StringComparison.Ordinal) + 2)..];
+
+        // Preferred: one MP4 containing both video and audio. YouTube no
+        // longer serves combined files, so yt-dlp merges the separate
+        // H.264 video and AAC audio streams with ffmpeg; the result plays
+        // as video in the popup and its audio track is analyzed.
+        try
+        {
+            string ffmpeg = await EnsureFfmpegAsync(progress, cancellationToken, log);
+            log?.Invoke("動画+音声のMP4として取得します…");
+            string mp4Path = await RunYtDlpFormatAsync(
+                ytDlp, watchUrl,
+                "bv[ext=mp4][vcodec^=avc1][height<=720]+ba[ext=m4a]" +
+                "/b[ext=mp4][vcodec!=none][acodec!=none]",
+                "%(title)s [%(id)s].%(ext)s",
+                progress, 0, 1, cancellationToken,
+                new[] { "--ffmpeg-location", ffmpeg,
+                        "--merge-output-format", "mp4" });
+            progress?.Report(1);
+            return new YouTubeDownloadResult(
+                mp4Path, title, author, duration, false, mp4Path);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            log?.Invoke($"MP4での取得に失敗したため、音声と映像を別々に取得します: {ex.Message}");
+        }
+
         string? audioPath = FindCachedFile(videoId, video: false);
         if (audioPath is null)
         {
@@ -293,20 +327,23 @@ public static class YouTubeDownloader
     private static async Task<string> RunYtDlpFormatAsync(
         string ytDlp, string watchUrl, string format, string templateName,
         IProgress<double>? progress, double progressFrom, double progressTo,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? extraArguments = null)
     {
         string outputTemplate = Path.Combine(DownloadsDirectory, templateName);
         string? downloadedPath = null;
+        var arguments = new List<string>
+        {
+            "--no-playlist", "--no-warnings", "--newline", "--progress",
+            "-f", format,
+            "-o", outputTemplate,
+            "--no-simulate", "--print", "after_move:filepath:%(filepath)s",
+        };
+        if (extraArguments is not null) arguments.AddRange(extraArguments);
+        arguments.Add(watchUrl);
         (int exit, _, string stderr) = await RunProcessAsync(
             ytDlp,
-            new[]
-            {
-                "--no-playlist", "--no-warnings", "--newline", "--progress",
-                "-f", format,
-                "-o", outputTemplate,
-                "--no-simulate", "--print", "after_move:filepath:%(filepath)s",
-                watchUrl,
-            },
+            arguments,
             line =>
             {
                 Match match = Regex.Match(line, @"\[download\]\s+([\d.]+)%");
@@ -326,6 +363,91 @@ public static class YouTubeDownloader
                 $"yt-dlpのダウンロードに失敗しました: {LastLines(stderr)}");
         }
         return downloadedPath;
+    }
+
+    /// <summary>A cached single MP4 with both video and audio.</summary>
+    private static string? FindCachedCombinedMp4(string videoId)
+    {
+        foreach (string file in Directory.EnumerateFiles(DownloadsDirectory))
+        {
+            string name = Path.GetFileName(file);
+            if (name.Contains($"[{videoId}]") &&
+                name.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase) &&
+                !name.Contains(".video.", StringComparison.OrdinalIgnoreCase) &&
+                new FileInfo(file).Length > 0)
+                return file;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Finds ffmpeg (needed by yt-dlp to merge video+audio into one MP4):
+    /// PATH first, then the tools folder, downloading the essentials build
+    /// once (only ffmpeg.exe is extracted) if neither exists.
+    /// </summary>
+    private static async Task<string> EnsureFfmpegAsync(
+        IProgress<double>? progress, CancellationToken cancellationToken,
+        Action<string>? log)
+    {
+        string? pathVariable = Environment.GetEnvironmentVariable("PATH");
+        if (pathVariable is not null)
+        {
+            foreach (string dir in pathVariable.Split(Path.PathSeparator))
+            {
+                if (string.IsNullOrWhiteSpace(dir)) continue;
+                string candidate = Path.Combine(dir.Trim(), "ffmpeg.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+
+        string toolsDirectory = Path.Combine(AppDataDirectory, "tools");
+        Directory.CreateDirectory(toolsDirectory);
+        string exePath = Path.Combine(toolsDirectory, "ffmpeg.exe");
+        if (File.Exists(exePath) && new FileInfo(exePath).Length > 1_000_000)
+            return exePath;
+
+        log?.Invoke("ffmpegをダウンロードしています（初回のみ、約120MB）…");
+        string zipPath = Path.Combine(toolsDirectory, "ffmpeg.zip.part");
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("AITool-VoiceVisualizer");
+        using HttpResponseMessage response = await http.GetAsync(
+            FfmpegDownloadUrl, HttpCompletionOption.ResponseHeadersRead,
+            cancellationToken);
+        response.EnsureSuccessStatusCode();
+        long? total = response.Content.Headers.ContentLength;
+        await using (Stream source =
+                     await response.Content.ReadAsStreamAsync(cancellationToken))
+        await using (FileStream destination = File.Create(zipPath))
+        {
+            byte[] buffer = new byte[81920];
+            long copied = 0;
+            int read;
+            while ((read = await source.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                await destination.WriteAsync(
+                    buffer.AsMemory(0, read), cancellationToken);
+                copied += read;
+                if (total is > 0)
+                    progress?.Report((double)copied / total.Value * 0.5);
+            }
+        }
+        try
+        {
+            using ZipArchive archive = ZipFile.OpenRead(zipPath);
+            ZipArchiveEntry? entry = archive.Entries.FirstOrDefault(e =>
+                e.FullName.EndsWith("/bin/ffmpeg.exe",
+                    StringComparison.OrdinalIgnoreCase));
+            if (entry is null)
+                throw new InvalidOperationException(
+                    "ffmpegのダウンロード内容にffmpeg.exeが含まれていませんでした。");
+            entry.ExtractToFile(exePath, overwrite: true);
+        }
+        finally
+        {
+            try { File.Delete(zipPath); } catch { }
+        }
+        progress?.Report(0.5);
+        return exePath;
     }
 
     private static string GetString(JsonElement element, string property) =>
