@@ -8,9 +8,15 @@ using YoutubeExplode.Videos.Streams;
 
 namespace AITool.VoiceVisualizer;
 
-/// <summary>Audio downloaded from a YouTube video, ready for analysis.</summary>
+/// <summary>
+/// Audio downloaded from a YouTube video, ready for analysis, plus the
+/// video-only MP4 shown in the popup window when one could be obtained
+/// (YouTube no longer serves combined audio+video files for most videos,
+/// so the two are downloaded as separate streams and played in sync).
+/// </summary>
 public sealed record YouTubeDownloadResult(
-    string FilePath, string Title, string Author, TimeSpan? Duration, bool FromCache);
+    string FilePath, string Title, string Author, TimeSpan? Duration,
+    bool FromCache, string? VideoPath);
 
 /// <summary>
 /// Downloads the audio track of a YouTube video into
@@ -54,14 +60,12 @@ public static class YouTubeDownloader
         string watchUrl = $"https://www.youtube.com/watch?v={id}";
 
         Directory.CreateDirectory(DownloadsDirectory);
-        string? cached = FindCachedFile(id);
-        if (cached is not null)
+        string? cachedAudio = FindCachedFile(id, video: false);
+        string? cachedVideo = FindCachedFile(id, video: true);
+        if (cachedAudio is not null && cachedVideo is not null)
         {
             progress?.Report(1);
-            string title = Path.GetFileNameWithoutExtension(cached);
-            title = title[..Math.Max(0, title.Length - id.Length - 3)].TrimEnd();
-            return new YouTubeDownloadResult(
-                cached, title.Length > 0 ? title : id, "", null, true);
+            return CachedResult(cachedAudio, cachedVideo, id);
         }
 
         Exception? ytDlpError = null;
@@ -87,8 +91,9 @@ public static class YouTubeDownloader
 
         try
         {
-            return await DownloadWithYoutubeExplodeAsync(
+            YouTubeDownloadResult fallback = await DownloadWithYoutubeExplodeAsync(
                 videoId.Value, progress, cancellationToken);
+            return fallback with { VideoPath = fallback.VideoPath ?? cachedVideo };
         }
         catch (OperationCanceledException)
         {
@@ -104,15 +109,31 @@ public static class YouTubeDownloader
         }
     }
 
-    private static string? FindCachedFile(string videoId)
+    private static YouTubeDownloadResult CachedResult(
+        string audioPath, string? videoPath, string videoId)
+    {
+        string title = Path.GetFileNameWithoutExtension(audioPath);
+        title = title[..Math.Max(0, title.Length - videoId.Length - 3)].TrimEnd();
+        return new YouTubeDownloadResult(
+            audioPath, title.Length > 0 ? title : videoId, "", null, true,
+            videoPath);
+    }
+
+    /// <summary>
+    /// Finds a cached download: the audio file ("title [id].m4a") or the
+    /// video-only file ("title [id].video.mp4").
+    /// </summary>
+    private static string? FindCachedFile(string videoId, bool video)
     {
         foreach (string file in Directory.EnumerateFiles(DownloadsDirectory))
         {
             string name = Path.GetFileName(file);
-            if (name.Contains($"[{videoId}]") &&
-                !name.EndsWith(".part", StringComparison.OrdinalIgnoreCase) &&
-                new FileInfo(file).Length > 0)
-                return file;
+            if (!name.Contains($"[{videoId}]") ||
+                name.EndsWith(".part", StringComparison.OrdinalIgnoreCase) ||
+                new FileInfo(file).Length == 0)
+                continue;
+            bool isVideo = name.Contains($".video.", StringComparison.OrdinalIgnoreCase);
+            if (isVideo == video) return file;
         }
         return null;
     }
@@ -229,15 +250,59 @@ public static class YouTubeDownloader
         }
         log?.Invoke($"yt-dlpで取得します: 「{title}」/ {author}");
 
-        string outputTemplate = Path.Combine(
-            DownloadsDirectory, "%(title)s [%(id)s].%(ext)s");
+        string videoId = watchUrl[(watchUrl.IndexOf("v=", StringComparison.Ordinal) + 2)..];
+        string? audioPath = FindCachedFile(videoId, video: false);
+        if (audioPath is null)
+        {
+            audioPath = await RunYtDlpFormatAsync(
+                ytDlp, watchUrl,
+                "ba[ext=m4a]/ba[acodec^=mp4a]/ba",
+                "%(title)s [%(id)s].%(ext)s",
+                progress, 0, 0.6, cancellationToken);
+        }
+
+        // Video-only MP4 for the popup window (H.264 so Media Foundation
+        // can play it; capped at 720p to keep downloads small). Failing to
+        // get it must not lose the audio.
+        string? videoPath = FindCachedFile(videoId, video: true);
+        if (videoPath is null)
+        {
+            try
+            {
+                log?.Invoke("動画も取得します（ポップアップ表示用）…");
+                videoPath = await RunYtDlpFormatAsync(
+                    ytDlp, watchUrl,
+                    "bv[ext=mp4][vcodec^=avc1][height<=720]/bv[ext=mp4][height<=720]",
+                    "%(title)s [%(id)s].video.%(ext)s",
+                    progress, 0.6, 1, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                log?.Invoke($"動画の取得に失敗しました（音声のみで続行）: {ex.Message}");
+            }
+        }
+        progress?.Report(1);
+        return new YouTubeDownloadResult(
+            audioPath, title, author, duration, false, videoPath);
+    }
+
+    private static async Task<string> RunYtDlpFormatAsync(
+        string ytDlp, string watchUrl, string format, string templateName,
+        IProgress<double>? progress, double progressFrom, double progressTo,
+        CancellationToken cancellationToken)
+    {
+        string outputTemplate = Path.Combine(DownloadsDirectory, templateName);
         string? downloadedPath = null;
         (int exit, _, string stderr) = await RunProcessAsync(
             ytDlp,
             new[]
             {
                 "--no-playlist", "--no-warnings", "--newline", "--progress",
-                "-f", "ba[ext=m4a]/ba[acodec^=mp4a]/ba",
+                "-f", format,
                 "-o", outputTemplate,
                 "--no-simulate", "--print", "after_move:filepath:%(filepath)s",
                 watchUrl,
@@ -249,7 +314,8 @@ public static class YouTubeDownloader
                     double.TryParse(match.Groups[1].Value,
                         System.Globalization.CultureInfo.InvariantCulture,
                         out double percent))
-                    progress?.Report(Math.Clamp(percent / 100, 0, 1));
+                    progress?.Report(progressFrom +
+                        Math.Clamp(percent / 100, 0, 1) * (progressTo - progressFrom));
                 else if (line.StartsWith("filepath:", StringComparison.Ordinal))
                     downloadedPath = line["filepath:".Length..].Trim();
             },
@@ -259,9 +325,7 @@ public static class YouTubeDownloader
             throw new InvalidOperationException(
                 $"yt-dlpのダウンロードに失敗しました: {LastLines(stderr)}");
         }
-        progress?.Report(1);
-        return new YouTubeDownloadResult(
-            downloadedPath, title, author, duration, false);
+        return downloadedPath;
     }
 
     private static string GetString(JsonElement element, string property) =>
@@ -370,29 +434,61 @@ public static class YouTubeDownloader
         string fileName = $"{SanitizeFileName(video.Title)} [{videoId}]{extension}";
         string filePath = Path.Combine(DownloadsDirectory, fileName);
 
-        if (File.Exists(filePath) &&
-            new FileInfo(filePath).Length == stream.Size.Bytes && stream.Size.Bytes > 0)
+        bool fromCache = File.Exists(filePath) &&
+            new FileInfo(filePath).Length == stream.Size.Bytes && stream.Size.Bytes > 0;
+        if (!fromCache)
         {
-            progress?.Report(1);
-            return new YouTubeDownloadResult(
-                filePath, video.Title, video.Author.ChannelTitle, video.Duration, true);
+            string partialPath = filePath + ".part";
+            try
+            {
+                await youtube.Videos.Streams.DownloadAsync(
+                    stream, partialPath, progress, cancellationToken);
+                File.Move(partialPath, filePath, overwrite: true);
+            }
+            catch
+            {
+                try { File.Delete(partialPath); } catch { }
+                throw;
+            }
         }
 
-        string partialPath = filePath + ".part";
-        try
+        // Video-only MP4 for the popup window, best effort.
+        string? videoPath = FindCachedFile(videoId.ToString(), video: true);
+        if (videoPath is null)
         {
-            await youtube.Videos.Streams.DownloadAsync(
-                stream, partialPath, progress, cancellationToken);
-            File.Move(partialPath, filePath, overwrite: true);
-        }
-        catch
-        {
-            try { File.Delete(partialPath); } catch { }
-            throw;
+            try
+            {
+                VideoOnlyStreamInfo? videoStream = manifest.GetVideoOnlyStreams()
+                    .Where(v => v.Container == Container.Mp4 &&
+                                v.VideoQuality.MaxHeight <= 720)
+                    .OrderByDescending(v => v.VideoQuality.MaxHeight)
+                    .FirstOrDefault();
+                if (videoStream is not null)
+                {
+                    string videoFilePath = Path.Combine(
+                        DownloadsDirectory,
+                        $"{SanitizeFileName(video.Title)} [{videoId}].video.mp4");
+                    string videoPartial = videoFilePath + ".part";
+                    await youtube.Videos.Streams.DownloadAsync(
+                        videoStream, videoPartial, null, cancellationToken);
+                    File.Move(videoPartial, videoFilePath, overwrite: true);
+                    videoPath = videoFilePath;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                // Audio alone is still usable.
+            }
         }
 
+        progress?.Report(1);
         return new YouTubeDownloadResult(
-            filePath, video.Title, video.Author.ChannelTitle, video.Duration, false);
+            filePath, video.Title, video.Author.ChannelTitle, video.Duration,
+            fromCache, videoPath);
     }
 
     private static string SanitizeFileName(string title)

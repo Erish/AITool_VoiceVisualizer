@@ -16,6 +16,9 @@ public sealed partial class MainWindow
     private bool _updatingSlider;
     private int _fileAnalysisVersion;
     private CancellationTokenSource? _youtubeDownloadCts;
+    private VideoWindow? _videoWindow;
+    private string? _videoPath;
+    private string _videoTitle = "";
 
     private async Task PickAndLoadFileAsync()
     {
@@ -34,7 +37,7 @@ public sealed partial class MainWindow
             await LoadFileAsync(file.Path);
     }
 
-    private async Task LoadFileAsync(string path)
+    private async Task LoadFileAsync(string path, string? videoPath = null)
     {
         string extension = Path.GetExtension(path).ToLowerInvariant();
         if (!AudioFileLoader.SupportedExtensions.Contains(extension))
@@ -78,6 +81,20 @@ public sealed partial class MainWindow
             _playButton.IsEnabled = true;
             _playButton.Content = IconContent("\uE768", "再生");
             _csvButton.IsEnabled = true;
+            _videoPath = videoPath ??
+                (extension is ".mp4" or ".m4v" ? path : null);
+            _videoTitle = Path.GetFileNameWithoutExtension(path);
+            _videoButton.IsEnabled = _videoPath is not null;
+            if (_videoPath is null)
+            {
+                _videoWindow?.Close();
+            }
+            else if (_videoWindow is not null &&
+                     _videoWindow.CurrentPath != _videoPath)
+            {
+                _videoWindow.SetSource(_videoPath);
+                _videoWindow.Title = _videoTitle;
+            }
             UpdateFilePanel(0);
 
             int voiced = frames.Count(f => f.PitchHz.HasValue);
@@ -180,6 +197,7 @@ public sealed partial class MainWindow
             if (_waveOut?.PlaybackState == PlaybackState.Playing)
             {
                 _waveOut.Pause();
+                _videoWindow?.Pause();
                 _playButton.Content = IconContent("\uE768", "再生");
                 return;
             }
@@ -193,6 +211,7 @@ public sealed partial class MainWindow
                 _waveOut.PlaybackStopped += OnPlaybackStopped;
             }
             _waveOut.Play();
+            _videoWindow?.PlayAt(provider.PositionSeconds);
             _playButton.Content = IconContent("\uE769", "一時停止");
         }
         catch (Exception ex)
@@ -211,8 +230,10 @@ public sealed partial class MainWindow
             {
                 _playbackProvider.Seek(0);
                 _waveOut.Play();
+                _videoWindow?.PlayAt(0);
                 return;
             }
+            _videoWindow?.Pause();
             _playButton.Content = IconContent("\uE768", "再生");
             if (e.Exception is not null)
             {
@@ -244,12 +265,16 @@ public sealed partial class MainWindow
         _positionSlider.Value = Math.Min(position, _positionSlider.Maximum);
         _updatingSlider = false;
         UpdateFilePanel(position);
+        if (_videoWindow is not null &&
+            Math.Abs(_videoWindow.PositionSeconds - position) > 0.35)
+            _videoWindow.Seek(position);
     }
 
     private void OnPositionSliderChanged(double value)
     {
         if (_updatingSlider || _fileBuffer is null) return;
         EnsurePlaybackProvider().Seek(value);
+        _videoWindow?.Seek(value);
         UpdateFilePanel(value);
     }
 
@@ -302,10 +327,10 @@ public sealed partial class MainWindow
         _youtubeDownloadCts = new CancellationTokenSource();
         _youtubeButton.Content = IconContent("\uE711", "キャンセル");
         _openFileButton.IsEnabled = false;
-        SetStatus("YouTubeから音声をダウンロード中です…");
+        SetStatus("YouTubeからダウンロード中です…");
         Log($"YouTube URLを読み込みます: {url}");
         var progress = new Progress<double>(value =>
-            SetStatus($"YouTubeから音声をダウンロード中です… {value:P0}"));
+            SetStatus($"YouTubeからダウンロード中です… {value:P0}"));
 
         try
         {
@@ -316,7 +341,11 @@ public sealed partial class MainWindow
                     ? $"（{VoicePanel.FormatTime(duration.TotalSeconds)}）"
                     : "") +
                 (result.FromCache ? "（キャッシュ使用）" : ""));
-            await LoadFileAsync(result.FilePath);
+            await LoadFileAsync(result.FilePath, result.VideoPath);
+            if (result.VideoPath is not null)
+                ShowVideoWindow();
+            else
+                Log("動画を取得できなかったため、動画ウインドウは表示されません。");
         }
         catch (OperationCanceledException)
         {
@@ -337,5 +366,31 @@ public sealed partial class MainWindow
             _youtubeButton.Content = IconContent("\uE896", "URLから読み込む");
             _openFileButton.IsEnabled = true;
         }
+    }
+
+    /// <summary>
+    /// Opens (or brings to front) the popup video window for the loaded
+    /// source and aligns it with the current playback position/state.
+    /// </summary>
+    private void ShowVideoWindow()
+    {
+        if (_videoPath is null) return;
+        if (_videoWindow is null)
+        {
+            _videoWindow = new VideoWindow(_videoPath, _videoTitle);
+            _videoWindow.Closed += (_, _) => _videoWindow = null;
+        }
+        else if (_videoWindow.CurrentPath != _videoPath)
+        {
+            _videoWindow.SetSource(_videoPath);
+            _videoWindow.Title = _videoTitle;
+        }
+        _videoWindow.Activate();
+        double position = _playbackProvider?.PositionSeconds
+                          ?? _positionSlider.Value;
+        if (_waveOut?.PlaybackState == PlaybackState.Playing)
+            _videoWindow.PlayAt(position);
+        else
+            _videoWindow.Seek(position);
     }
 }

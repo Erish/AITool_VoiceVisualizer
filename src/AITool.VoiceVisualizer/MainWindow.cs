@@ -42,6 +42,7 @@ public sealed partial class MainWindow : Window
     private Slider _positionSlider = null!;
     private TextBlock _positionText = null!;
     private Button _csvButton = null!;
+    private Button _videoButton = null!;
     private TextBox _youtubeUrlBox = null!;
     private Button _youtubeButton = null!;
 
@@ -93,6 +94,7 @@ public sealed partial class MainWindow : Window
             _timer.Stop();
             StopCapture();
             StopPlayback();
+            _videoWindow?.Close();
         };
         StartupLog.Write("MainWindow layout built");
     }
@@ -160,7 +162,7 @@ public sealed partial class MainWindow : Window
         titleBarContent.Children.Add(_titleBarTitle);
         titleBarContent.Children.Add(new TextBlock
         {
-            Text = "v0.6.1",
+            Text = "v0.7.0",
             FontSize = 11,
             Foreground = new SolidColorBrush(SecondaryTextColor),
             VerticalAlignment = VerticalAlignment.Center,
@@ -397,6 +399,7 @@ public sealed partial class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         _openFileButton = new Button { Content = IconContent("\uE838", "ファイルを開く"), MinHeight = 32 };
         _openFileButton.Click += async (_, _) => await PickAndLoadFileAsync();
@@ -426,9 +429,14 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(_loopCheck, 3);
         row.Children.Add(_loopCheck);
 
+        _videoButton = new Button { Content = IconContent("\uE714", "動画"), IsEnabled = false, MinHeight = 32 };
+        _videoButton.Click += (_, _) => ShowVideoWindow();
+        Grid.SetColumn(_videoButton, 4);
+        row.Children.Add(_videoButton);
+
         _csvButton = new Button { Content = IconContent("\uE74E", "CSV保存"), IsEnabled = false, MinHeight = 32 };
         _csvButton.Click += async (_, _) => await SaveCsvAsync();
-        Grid.SetColumn(_csvButton, 4);
+        Grid.SetColumn(_csvButton, 5);
         row.Children.Add(_csvButton);
         stack.Children.Add(row);
 
